@@ -1,11 +1,19 @@
 import Phaser from 'phaser';
 import { GAME_CONFIG } from '../config/gameConfig.js';
-import { degToRad, projectPoint } from '../utils/MathUtils.js';
+import { degToRad, distancePointToSegment, projectPoint } from '../utils/MathUtils.js';
 
 /**
  * Central 4-barrel mechanical firing machine.
  * Permanently fixed at the exact center of the battlefield and rotates
  * all four weapon barrels together as a single rigid unit.
+ *
+ * Phase 2 additions:
+ * - Dynamic rotated world-space barrel segment collision checks (accurate per barrel).
+ * - Per-barrel muzzle flashes (only for barrels that actually fired).
+ * - Per-barrel blocked warning glow, red cross, and upright countdown text.
+ * - Rotation-disabled electric blue lock ring overlay.
+ * - Bullet-disruption purple distortion wave overlay.
+ * - Brief red damage flash on destructive bomb impacts.
  */
 export class Turret {
   /**
@@ -19,8 +27,8 @@ export class Turret {
     this.fixedY = y;
     this.cfg = GAME_CONFIG.turret;
 
-    // Continuous unbounded angle in degrees (starts diagonally at 45 degrees).
     this.angleDeg = this.cfg.initialAngleDeg;
+    this.isDestroyed = false;
     this.barrelOffsetsRad = [];
 
     for (let i = 0; i < this.cfg.barrelCount; i += 1) {
@@ -42,40 +50,67 @@ export class Turret {
     this.drawTurretBodyAndBarrels(this.turretGraphics);
     this.container.add(this.turretGraphics);
 
-    // Dedicated muzzle flash graphics drawn at each barrel tip.
-    this.muzzleFlashGraphics = scene.add.graphics();
-    this.drawMuzzleFlashes(this.muzzleFlashGraphics);
-    this.muzzleFlashGraphics.setAlpha(0);
-    this.container.add(this.muzzleFlashGraphics);
+    // Independent muzzle flash graphics for each of the 4 barrels.
+    this.muzzleFlashGraphics = [];
+    this.muzzleFlashTimersMs = new Array(this.cfg.barrelCount).fill(0);
+    for (let i = 0; i < this.cfg.barrelCount; i += 1) {
+      const flash = scene.add.graphics();
+      this.drawSingleMuzzleFlash(flash, this.barrelOffsetsRad[i]);
+      flash.setAlpha(0);
+      this.container.add(flash);
+      this.muzzleFlashGraphics.push(flash);
+    }
 
-    this.muzzleFlashTimerMs = 0;
+    // World-space dynamic status overlays (drawn upright around the turret).
+    this.statusOverlayGraphics = scene.add.graphics();
+    this.statusOverlayGraphics.setDepth(25);
 
-    // Pre-allocated tip descriptor objects to avoid per-shot allocations.
-    this.tipDescriptors = Array.from({ length: this.cfg.barrelCount }, () => ({
+    this.damageFlashGraphics = scene.add.graphics();
+    this.damageFlashGraphics.setPosition(this.fixedX, this.fixedY);
+    this.damageFlashGraphics.setDepth(26);
+    this.damageFlashGraphics.fillStyle(this.cfg.colors.damageFlash, 0.55);
+    this.damageFlashGraphics.fillCircle(0, 0, this.cfg.bodyRadius + 10);
+    this.damageFlashGraphics.setAlpha(0);
+    this.damageFlashTimerMs = 0;
+
+    // Upright per-barrel countdown texts near each blocked firing mouth.
+    this.barrelCountdownTexts = [];
+    for (let i = 0; i < this.cfg.barrelCount; i += 1) {
+      const txt = scene.add.text(0, 0, '', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '11px',
+        fontStyle: 'bold',
+        color: '#fecaca',
+        backgroundColor: '#7f1d1d',
+        padding: { x: 3, y: 1 },
+      });
+      txt.setOrigin(0.5, 0.5);
+      txt.setDepth(27);
+      txt.setVisible(false);
+      this.barrelCountdownTexts.push(txt);
+    }
+
+    // Pre-allocated tip descriptors to avoid per-shot allocations.
+    this.tipDescriptors = Array.from({ length: this.cfg.barrelCount }, (_, index) => ({
+      index,
       x: 0,
       y: 0,
       angleRad: 0,
     }));
 
+    this.effectAnimTimeSec = 0;
     this.syncTransform();
   }
 
-  /**
-   * Draws the fixed circular pedestal beneath the rotating turret.
-   * @param {Phaser.GameObjects.Graphics} g
-   */
   drawBasePlate(g) {
     const { bodyRadius, colors } = this.cfg;
 
-    // Soft outer shadow
     g.fillStyle(colors.baseShadow, 0.55);
     g.fillCircle(0, 0, bodyRadius + 14);
 
-    // Outer mounting ring
     g.lineStyle(2, colors.outerRing, 0.55);
     g.strokeCircle(0, 0, bodyRadius + 11);
 
-    // Subtle degree ticks every 45 degrees on the stationary mount
     g.lineStyle(1.5, colors.outerRingHighlight, 0.35);
     for (let deg = 0; deg < 360; deg += 45) {
       const rad = degToRad(deg);
@@ -88,15 +123,10 @@ export class Turret {
     }
   }
 
-  /**
-   * Draws the rotating circular mechanical housing and four symmetrical barrels.
-   * @param {Phaser.GameObjects.Graphics} g
-   */
   drawTurretBodyAndBarrels(g) {
     const { bodyRadius, innerHubRadius, barrelLength, barrelWidth, colors } = this.cfg;
     const halfBarrel = barrelWidth / 2;
 
-    // Draw the four weapon barrels extending radially from the central housing.
     for (let i = 0; i < this.barrelOffsetsRad.length; i += 1) {
       const angle = this.barrelOffsetsRad[i];
       g.save();
@@ -113,11 +143,9 @@ export class Turret {
       g.fillStyle(colors.barrelMain, 1);
       g.fillRect(bodyRadius + 2, -halfBarrel, barrelLength - bodyRadius - 6, barrelWidth);
 
-      // Top metallic highlight strip for 3D cylindrical readability
+      // Highlight and shadow strips
       g.fillStyle(colors.outerRingHighlight, 0.45);
       g.fillRect(bodyRadius + 2, -halfBarrel + 2, barrelLength - bodyRadius - 6, 3);
-
-      // Bottom shadow strip
       g.fillStyle(colors.barrelTip, 0.55);
       g.fillRect(bodyRadius + 2, halfBarrel - 3, barrelLength - bodyRadius - 6, 3);
 
@@ -175,91 +203,231 @@ export class Turret {
     g.fillCircle(-1, -1, 2);
   }
 
-  /**
-   * Draws subtle muzzle flashes at all four barrel tips.
-   * @param {Phaser.GameObjects.Graphics} g
-   */
-  drawMuzzleFlashes(g) {
+  drawSingleMuzzleFlash(g, angleRad) {
     const { barrelLength, colors } = this.cfg;
 
-    for (let i = 0; i < this.barrelOffsetsRad.length; i += 1) {
-      const angle = this.barrelOffsetsRad[i];
-      g.save();
-      g.translateCanvas(0, 0);
-      g.rotateCanvas(angle);
+    g.save();
+    g.translateCanvas(0, 0);
+    g.rotateCanvas(angleRad);
 
-      const x0 = barrelLength + 1;
+    const x0 = barrelLength + 1;
+    g.fillStyle(colors.muzzleFlashOuter, 0.9);
+    g.beginPath();
+    g.moveTo(x0, -8);
+    g.lineTo(x0 + 19, 0);
+    g.lineTo(x0, 8);
+    g.closePath();
+    g.fillPath();
 
-      // Outer orange flare triangle/diamond
-      g.fillStyle(colors.muzzleFlashOuter, 0.9);
-      g.beginPath();
-      g.moveTo(x0, -8);
-      g.lineTo(x0 + 19, 0);
-      g.lineTo(x0, 8);
-      g.closePath();
-      g.fillPath();
+    g.fillCircle(x0 + 2, 0, 6);
 
-      // Side sparks
-      g.fillCircle(x0 + 2, 0, 6);
+    g.fillStyle(colors.muzzleFlashInner, 1);
+    g.beginPath();
+    g.moveTo(x0, -4);
+    g.lineTo(x0 + 12, 0);
+    g.lineTo(x0, 4);
+    g.closePath();
+    g.fillPath();
 
-      // Inner bright yellow-white core
-      g.fillStyle(colors.muzzleFlashInner, 1);
-      g.beginPath();
-      g.moveTo(x0, -4);
-      g.lineTo(x0 + 12, 0);
-      g.lineTo(x0, 4);
-      g.closePath();
-      g.fillPath();
-
-      g.restore();
-    }
+    g.restore();
   }
 
   /**
    * Rotates the turret around its fixed center pivot by deltaDeg degrees.
-   * Positive values rotate clockwise; negative values rotate anticlockwise.
    * @param {number} deltaDeg
    */
   rotateByDegrees(deltaDeg) {
-    if (deltaDeg === 0) {
+    if (this.isDestroyed || deltaDeg === 0) {
       return;
     }
     this.angleDeg += deltaDeg;
     this.syncTransform();
   }
 
-  /**
-   * Keeps the turret strictly pinned at the center and applies current rotation.
-   */
   syncTransform() {
     this.container.setPosition(this.fixedX, this.fixedY);
     this.container.setRotation(degToRad(this.angleDeg));
   }
 
   /**
-   * Updates transient visual effects such as muzzle flash fadeout.
-   * @param {number} deltaMs Frame delta in milliseconds.
+   * Updates muzzle flashes, damage flash, and live status-effect visual overlays.
+   * @param {number} deltaMs
+   * @param {import('../systems/StatusEffectSystem.js').StatusEffectSystem} statusEffects
    */
-  update(deltaMs) {
-    if (this.muzzleFlashTimerMs > 0) {
-      this.muzzleFlashTimerMs = Math.max(0, this.muzzleFlashTimerMs - deltaMs);
-      const progress = this.muzzleFlashTimerMs / this.cfg.muzzleFlashDurationMs;
-      this.muzzleFlashGraphics.setAlpha(progress);
+  update(deltaMs, statusEffects) {
+    this.effectAnimTimeSec += deltaMs / 1000;
+
+    for (let i = 0; i < this.muzzleFlashTimersMs.length; i += 1) {
+      if (this.muzzleFlashTimersMs[i] > 0) {
+        this.muzzleFlashTimersMs[i] = Math.max(0, this.muzzleFlashTimersMs[i] - deltaMs);
+        const progress = this.muzzleFlashTimersMs[i] / this.cfg.muzzleFlashDurationMs;
+        this.muzzleFlashGraphics[i].setAlpha(progress);
+      }
+    }
+
+    if (this.damageFlashTimerMs > 0) {
+      this.damageFlashTimerMs = Math.max(0, this.damageFlashTimerMs - deltaMs);
+      const progress = this.damageFlashTimerMs / this.cfg.damageFlashDurationMs;
+      this.damageFlashGraphics.setAlpha(progress);
+    }
+
+    this.renderStatusOverlays(statusEffects);
+  }
+
+  /**
+   * Renders dynamic per-barrel jam markers, rotation-lock electric ring,
+   * and bullet-disruption distortion aura around the turret.
+   * @param {import('../systems/StatusEffectSystem.js').StatusEffectSystem} statusEffects
+   */
+  renderStatusOverlays(statusEffects) {
+    const g = this.statusOverlayGraphics;
+    g.clear();
+
+    if (!statusEffects || this.isDestroyed) {
+      for (let i = 0; i < this.barrelCountdownTexts.length; i += 1) {
+        this.barrelCountdownTexts[i].setVisible(false);
+      }
+      return;
+    }
+
+    const { bodyRadius, barrelLength, colors } = this.cfg;
+    const baseAngleRad = degToRad(this.angleDeg);
+    const pulse = 0.5 + 0.5 * Math.sin(this.effectAnimTimeSec * 12);
+
+    // 1. Per-barrel blocked warning glow, red cross, and upright countdown badge.
+    for (let i = 0; i < this.barrelOffsetsRad.length; i += 1) {
+      const remainingMs = statusEffects.getBarrelRemainingMs(i);
+      const txt = this.barrelCountdownTexts[i];
+
+      if (remainingMs > 0) {
+        const worldAngle = baseAngleRad + this.barrelOffsetsRad[i];
+        const muzzlePos = projectPoint(this.fixedX, this.fixedY, worldAngle, barrelLength - 2);
+        const labelPos = projectPoint(this.fixedX, this.fixedY, worldAngle, barrelLength + 24);
+
+        g.fillStyle(colors.blockedGlow, 0.25 + pulse * 0.2);
+        g.fillCircle(muzzlePos.x, muzzlePos.y, 13);
+
+        g.lineStyle(3, colors.blockedCross, 0.95);
+        g.beginPath();
+        g.moveTo(muzzlePos.x - 8, muzzlePos.y - 8);
+        g.lineTo(muzzlePos.x + 8, muzzlePos.y + 8);
+        g.moveTo(muzzlePos.x + 8, muzzlePos.y - 8);
+        g.lineTo(muzzlePos.x - 8, muzzlePos.y + 8);
+        g.strokePath();
+
+        txt.setText(`${(remainingMs / 1000).toFixed(1)}s`);
+        txt.setPosition(labelPos.x, labelPos.y);
+        txt.setVisible(true);
+      } else {
+        txt.setVisible(false);
+      }
+    }
+
+    // 2. Rotation-disabled electric blue lock ring around the turret.
+    if (statusEffects.isRotationDisabled()) {
+      const ringRadius = bodyRadius + 16;
+      g.lineStyle(3, colors.rotationLock, 0.55 + pulse * 0.35);
+      g.strokeCircle(this.fixedX, this.fixedY, ringRadius);
+
+      // Four crackling lock clamps spaced around the ring.
+      const rotSpin = this.effectAnimTimeSec * 0.9;
+      g.lineStyle(2.5, 0xe0f2fe, 0.9);
+      for (let i = 0; i < 4; i += 1) {
+        const startA = rotSpin + (i * Math.PI) / 2;
+        g.beginPath();
+        g.arc(this.fixedX, this.fixedY, ringRadius + 4, startA, startA + 0.55);
+        g.strokePath();
+      }
+    }
+
+    // 3. Bullet-disruption purple wavy distortion aura.
+    if (statusEffects.isBulletDisruptionActive()) {
+      const baseR = bodyRadius + 24;
+      const segments = 32;
+      g.lineStyle(2.2, colors.disruptionRing, 0.65 + pulse * 0.25);
+      g.beginPath();
+      for (let s = 0; s <= segments; s += 1) {
+        const theta = (s / segments) * Math.PI * 2;
+        const wobble = Math.sin(theta * 8 + this.effectAnimTimeSec * 14) * 4;
+        const px = this.fixedX + Math.cos(theta) * (baseR + wobble);
+        const py = this.fixedY + Math.sin(theta) * (baseR + wobble);
+        if (s === 0) g.moveTo(px, py);
+        else g.lineTo(px, py);
+      }
+      g.closePath();
+      g.strokePath();
     }
   }
 
   /**
-   * Triggers the muzzle flash effect at all four barrels.
+   * Triggers muzzle flashes only for the specified fired barrel indices.
+   * @param {number[]} [barrelIndices]
    */
-  triggerMuzzleFlash() {
-    this.muzzleFlashTimerMs = this.cfg.muzzleFlashDurationMs;
-    this.muzzleFlashGraphics.setAlpha(1);
+  triggerMuzzleFlash(barrelIndices) {
+    const indices = barrelIndices ?? [0, 1, 2, 3];
+    for (let i = 0; i < indices.length; i += 1) {
+      const idx = indices[i];
+      if (this.muzzleFlashGraphics[idx]) {
+        this.muzzleFlashTimersMs[idx] = this.cfg.muzzleFlashDurationMs;
+        this.muzzleFlashGraphics[idx].setAlpha(1);
+      }
+    }
+  }
+
+  /**
+   * Triggers a brief red damage flash when struck by a destructive bomb.
+   */
+  triggerDamageFlash() {
+    this.damageFlashTimerMs = this.cfg.damageFlashDurationMs;
+    this.damageFlashGraphics.setAlpha(0.75);
+  }
+
+  /**
+   * Checks whether a bomb at (x, y) with radius collides with any rotated barrel segment.
+   * Returns the index of the closest hit barrel (0..3), or -1 if no barrel is hit.
+   * @param {number} x
+   * @param {number} y
+   * @param {number} bombRadius
+   * @returns {number}
+   */
+  getCollidingBarrelIndex(x, y, bombRadius) {
+    const { bodyRadius, barrelLength, barrelWidth, barrelHitboxPadding } = this.cfg;
+    const baseAngleRad = degToRad(this.angleDeg);
+    const hitThreshold = barrelWidth / 2 + barrelHitboxPadding + bombRadius;
+
+    let closestIndex = -1;
+    let closestDist = Infinity;
+
+    for (let i = 0; i < this.barrelOffsetsRad.length; i += 1) {
+      const worldAngle = baseAngleRad + this.barrelOffsetsRad[i];
+      const start = projectPoint(this.fixedX, this.fixedY, worldAngle, bodyRadius + 1);
+      const end = projectPoint(this.fixedX, this.fixedY, worldAngle, barrelLength + 1);
+      const dist = distancePointToSegment(x, y, start.x, start.y, end.x, end.y);
+
+      if (dist <= hitThreshold && dist < closestDist) {
+        closestDist = dist;
+        closestIndex = i;
+      }
+    }
+
+    return closestIndex;
+  }
+
+  /**
+   * Checks whether a bomb at (x, y) with radius collides with the central circular body.
+   * @param {number} x
+   * @param {number} y
+   * @param {number} bombRadius
+   * @returns {boolean}
+   */
+  isCollidingBody(x, y, bombRadius) {
+    const dist = Math.hypot(x - this.fixedX, y - this.fixedY);
+    return dist <= this.cfg.bodyRadius + bombRadius;
   }
 
   /**
    * Computes exact world-space barrel muzzle tip positions and outward firing angles.
-   * Dynamically reflects the turret's current rotation angle.
-   * @returns {Array<{ x: number, y: number, angleRad: number }>}
+   * @returns {Array<{ index: number, x: number, y: number, angleRad: number }>}
    */
   getBarrelTips() {
     const baseAngleRad = degToRad(this.angleDeg);
@@ -269,6 +437,7 @@ export class Turret {
       const worldAngleRad = baseAngleRad + this.barrelOffsetsRad[i];
       const point = projectPoint(this.fixedX, this.fixedY, worldAngleRad, tipDistance);
       const descriptor = this.tipDescriptors[i];
+      descriptor.index = i;
       descriptor.x = point.x;
       descriptor.y = point.y;
       descriptor.angleRad = worldAngleRad;
@@ -278,18 +447,56 @@ export class Turret {
   }
 
   /**
-   * Returns current rotation angle in degrees (unbounded).
-   * @returns {number}
+   * Toggles destroyed state when player health reaches zero.
+   * @param {boolean} destroyed
    */
+  setDestroyed(destroyed) {
+    this.isDestroyed = destroyed;
+    this.container.setVisible(!destroyed);
+    this.damageFlashGraphics.setAlpha(0);
+    if (destroyed) {
+      this.statusOverlayGraphics.clear();
+      for (let i = 0; i < this.barrelCountdownTexts.length; i += 1) {
+        this.barrelCountdownTexts[i].setVisible(false);
+      }
+    }
+  }
+
+  /**
+   * Resets turret angle, visibility, and transient flashes for a fresh game.
+   */
+  reset() {
+    this.angleDeg = this.cfg.initialAngleDeg;
+    this.isDestroyed = false;
+    this.container.setVisible(true);
+    this.damageFlashTimerMs = 0;
+    this.damageFlashGraphics.setAlpha(0);
+    this.muzzleFlashTimersMs.fill(0);
+    for (let i = 0; i < this.muzzleFlashGraphics.length; i += 1) {
+      this.muzzleFlashGraphics[i].setAlpha(0);
+    }
+    this.statusOverlayGraphics.clear();
+    for (let i = 0; i < this.barrelCountdownTexts.length; i += 1) {
+      this.barrelCountdownTexts[i].setVisible(false);
+    }
+    this.syncTransform();
+  }
+
   getAngleDegrees() {
     return this.angleDeg;
   }
 
-  /**
-   * Cleans up owned display objects.
-   */
+  getBodyRadius() {
+    return this.cfg.bodyRadius;
+  }
+
   destroy() {
     this.basePlate.destroy();
+    this.statusOverlayGraphics.destroy();
+    this.damageFlashGraphics.destroy();
+    for (let i = 0; i < this.barrelCountdownTexts.length; i += 1) {
+      this.barrelCountdownTexts[i].destroy();
+    }
     this.container.destroy(true);
   }
 }

@@ -1,10 +1,12 @@
 import Phaser from 'phaser';
 import { GAME_CONFIG } from '../config/gameConfig.js';
+import { isPointInsideBounds, randomRange } from '../utils/MathUtils.js';
 
 /**
- * Pooled top-down enemy fighter aircraft.
- * Moves continuously across the battlefield along straight, diagonal, or gently
- * curved paths without being blocked by the bullet damage boundary.
+ * Pooled top-down enemy aircraft supporting five data-driven types.
+ * Moves continuously along straight, diagonal, or gently curved paths
+ * unrestricted by the bullet damage boundary, and attacking types periodically
+ * release their specialized bomb while continuing smoothly along their path.
  */
 export class EnemyAircraft extends Phaser.Physics.Arcade.Image {
   /**
@@ -16,11 +18,14 @@ export class EnemyAircraft extends Phaser.Physics.Arcade.Image {
   constructor(scene, x, y, textureKey) {
     super(scene, x, y, textureKey);
 
+    this.typeConfig = null;
     this.pathType = 'straight';
     this.speed = 100;
     this.elapsedSec = 0;
     this.hasEnteredViewport = false;
     this.isDestroyed = false;
+
+    this.attackTimerMs = 0;
 
     // Flight trajectory vectors (pre-allocated fields to avoid GC in update loop).
     this.baseDirX = 1;
@@ -35,6 +40,7 @@ export class EnemyAircraft extends Phaser.Physics.Arcade.Image {
   /**
    * Initializes and launches the aircraft along the given flight parameters.
    * @param {{
+   *   typeConfig: import('../config/EnemyTypeConfig.js').ENEMY_TYPES[number],
    *   x: number,
    *   y: number,
    *   dirX: number,
@@ -47,6 +53,7 @@ export class EnemyAircraft extends Phaser.Physics.Arcade.Image {
    * }} config
    */
   spawn(config) {
+    this.typeConfig = config.typeConfig;
     this.pathType = config.pathType;
     this.speed = config.speed;
     this.baseDirX = config.dirX;
@@ -60,10 +67,22 @@ export class EnemyAircraft extends Phaser.Physics.Arcade.Image {
     this.hasEnteredViewport = false;
     this.isDestroyed = false;
 
+    // Randomized initial attack delay prevents all aircraft attacking simultaneously.
+    if (this.typeConfig.canAttack) {
+      const initialDelayMs = randomRange(
+        this.typeConfig.initialAttackDelayMinMs,
+        this.typeConfig.initialAttackDelayMaxMs
+      );
+      this.attackTimerMs = Math.max(0, this.typeConfig.attackCooldownMs - initialDelayMs);
+    } else {
+      this.attackTimerMs = 0;
+    }
+
+    this.setTexture(this.typeConfig.textureKey);
     this.enableBody(true, config.x, config.y, true, true);
     this.setDepth(12);
 
-    const hitboxRadius = GAME_CONFIG.enemies.hitboxRadius;
+    const hitboxRadius = this.typeConfig.hitboxRadius ?? GAME_CONFIG.enemies.hitboxRadius;
     if (this.body) {
       this.body.setAllowGravity(false);
       this.body.setCircle(
@@ -77,22 +96,49 @@ export class EnemyAircraft extends Phaser.Physics.Arcade.Image {
   }
 
   /**
-   * Advances movement state and aligns aircraft nose with its instantaneous velocity.
+   * Advances movement state, aligns aircraft nose with instantaneous velocity,
+   * and returns whether the aircraft should release a bomb this frame.
    * @param {number} deltaSec Frame delta time in seconds.
+   * @param {number} deltaMs Frame delta time in milliseconds.
+   * @param {{ x: number, y: number, width: number, height: number }} damageBounds
+   * @param {{ x: number, y: number }} turretPos
+   * @param {boolean} canAttackNow
+   * @returns {boolean} True when this aircraft should drop its specialized bomb now.
    */
-  updateFlight(deltaSec) {
+  updateFlight(deltaSec, deltaMs, damageBounds, turretPos, canAttackNow) {
     if (!this.active || this.isDestroyed) {
-      return;
+      return false;
     }
 
     this.elapsedSec += deltaSec;
     this.applyVelocity(this.elapsedSec);
+
+    if (!canAttackNow || !this.typeConfig || !this.typeConfig.canAttack) {
+      return false;
+    }
+
+    const insideBattlefield = isPointInsideBounds(this.x, this.y, damageBounds, 12);
+    if (!insideBattlefield) {
+      return false;
+    }
+
+    this.attackTimerMs += deltaMs;
+    if (this.attackTimerMs < this.typeConfig.attackCooldownMs) {
+      return false;
+    }
+
+    // Do not drop bombs directly on top of the central firing machine.
+    const distToTurret = Math.hypot(this.x - turretPos.x, this.y - turretPos.y);
+    if (distToTurret < GAME_CONFIG.enemies.minBombReleaseDistFromTurret) {
+      return false;
+    }
+
+    this.attackTimerMs -= this.typeConfig.attackCooldownMs;
+    return true;
   }
 
   /**
    * Computes and applies velocity vector and rotation angle at elapsed time t.
-   * For curved paths, lateral velocity is the derivative of A * sin(omega * t + phi),
-   * producing smooth gentle arcs while keeping forward speed consistent.
    * @param {number} t Elapsed flight time in seconds.
    */
   applyVelocity(t) {
@@ -112,7 +158,7 @@ export class EnemyAircraft extends Phaser.Physics.Arcade.Image {
       this.body.setVelocity(vx, vy);
     }
 
-    // Texture is drawn nose-pointing +X (right), so atan2(vy, vx) aligns heading directly.
+    // All five textures are drawn nose-pointing +X (right).
     this.setRotation(Math.atan2(vy, vx));
   }
 

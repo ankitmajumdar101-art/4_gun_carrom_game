@@ -91,3 +91,29 @@ export function projectPoint(originX, originY, angleRad, distance) {
     y: originY + Math.sin(angleRad) * distance,
   };
 }
+
+/**
+ * Computes shortest Euclidean distance from point (px, py) to line segment AB.
+ * Used for exact rotated barrel collision detection without extra physics bodies.
+ * @param {number} px
+ * @param {number} py
+ * @param {number} ax
+ * @param {number} ay
+ * @param {number} bx
+ * @param {number} by
+ * @returns {number}
+ */
+export function distancePointToSegment(px, py, ax, ay, bx, by) {
+  const abx = bx - ax;
+  const aby = by - ay;
+  const abLenSq = abx * abx + aby * aby;
+  if (abLenSq === 0) {
+    return Math.hypot(px - ax, py - ay);
+  }
+
+  let t = ((px - ax) * abx + (py - ay) * aby) / abLenSq;
+  t = Math.max(0, Math.min(1, t));
+  const closestX = ax + abx * t;
+  const closestY = ay + aby * t;
+  return Math.hypot(px - closestX, py - closestY);
+}

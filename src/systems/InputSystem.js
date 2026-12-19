@@ -10,17 +10,24 @@ const ROTATION_KEYS = new Set([
 /**
  * Manages keyboard, mouse wheel, and mouse button inputs for the turret.
  * Ensures clean listener teardown, prevents browser scrolling/context menus
- * while interacting with the game, and enforces single-volley press handling.
+ * while interacting with the game, enforces single-volley press handling,
+ * and discards (never queues) rotation input while rotation is disabled.
  */
 export class InputSystem {
   /**
    * @param {Phaser.Scene} scene
-   * @param {{ onFireRequested: () => void }} callbacks
+   * @param {{
+   *   onFireRequested?: () => void,
+   *   isRotationDisabled?: () => boolean,
+   *   isInputEnabled?: () => boolean,
+   * }} callbacks
    */
   constructor(scene, callbacks = {}) {
     this.scene = scene;
     this.canvas = scene.game.canvas;
     this.onFireRequested = callbacks.onFireRequested ?? (() => {});
+    this.isRotationDisabled = callbacks.isRotationDisabled ?? (() => false);
+    this.isInputEnabled = callbacks.isInputEnabled ?? (() => true);
 
     this.cfg = GAME_CONFIG.turret;
     this.heldKeys = new Set();
@@ -38,9 +45,6 @@ export class InputSystem {
     this.attachListeners();
   }
 
-  /**
-   * Registers all DOM listeners safely without duplicates.
-   */
   attachListeners() {
     window.addEventListener('keydown', this.handleKeyDown, { passive: false });
     window.addEventListener('keyup', this.handleKeyUp);
@@ -52,9 +56,6 @@ export class InputSystem {
   }
 
   /**
-   * Handles keyboard keydown events.
-   * - Arrow keys rotate continuously while held.
-   * - Enter triggers a single volley per press (ignores auto-repeat while held).
    * @param {KeyboardEvent} event
    */
   onKeyDown(event) {
@@ -66,14 +67,13 @@ export class InputSystem {
 
     if (event.code === 'Enter' || event.code === 'NumpadEnter') {
       event.preventDefault();
-      if (!event.repeat) {
+      if (!event.repeat && this.isInputEnabled()) {
         this.onFireRequested();
       }
     }
   }
 
   /**
-   * Handles keyboard keyup events.
    * @param {KeyboardEvent} event
    */
   onKeyUp(event) {
@@ -83,12 +83,15 @@ export class InputSystem {
   }
 
   /**
-   * Handles mouse wheel rotation increments.
-   * Scroll up (deltaY < 0) rotates clockwise; scroll down (deltaY > 0) rotates anticlockwise.
    * @param {WheelEvent} event
    */
   onWheel(event) {
     event.preventDefault();
+    if (!this.isInputEnabled() || this.isRotationDisabled()) {
+      this.pendingWheelDeg = 0;
+      return;
+    }
+
     if (event.deltaY === 0) {
       return;
     }
@@ -104,7 +107,9 @@ export class InputSystem {
   onMouseDown(event) {
     if (event.button === 0 || event.button === 2) {
       event.preventDefault();
-      this.onFireRequested();
+      if (this.isInputEnabled()) {
+        this.onFireRequested();
+      }
     }
   }
 
@@ -117,20 +122,32 @@ export class InputSystem {
   }
 
   /**
-   * Clears held keys when browser focus is lost to avoid stuck rotation.
+   * Clears held keys and queued wheel rotation on blur to avoid stuck inputs.
    */
   onWindowBlur() {
     this.heldKeys.clear();
+    this.pendingWheelDeg = 0;
   }
 
   /**
-   * Computes total turret rotation delta (in degrees) for the current frame.
-   * Combines continuous keyboard rotation and smoothed mouse wheel increments.
+   * Resets transient wheel input buffers (e.g. on restart).
+   */
+  reset() {
+    this.pendingWheelDeg = 0;
+  }
+
+  /**
+   * Computes turret rotation delta (degrees) for the current frame.
+   * Strictly returns 0 and discards queued wheel inputs while disabled or Game Over.
    * @param {number} deltaSec Frame delta time in seconds.
-   * @returns {number} Degrees to rotate (positive = clockwise).
+   * @returns {number}
    */
   consumeRotationDeltaDeg(deltaSec) {
-    // Keyboard directional input (clamped to [-1, 1] so simultaneous Right+Up keeps configured speed).
+    if (!this.isInputEnabled() || this.isRotationDisabled()) {
+      this.pendingWheelDeg = 0;
+      return 0;
+    }
+
     let keyDir = 0;
     if (this.heldKeys.has('ArrowRight') || this.heldKeys.has('ArrowUp')) {
       keyDir += 1;
@@ -141,7 +158,6 @@ export class InputSystem {
 
     const keyboardDelta = keyDir * this.cfg.keyboardRotationSpeedDegPerSec * deltaSec;
 
-    // Smoothly apply queued wheel increments while preserving exact total step angles.
     let wheelDelta = 0;
     if (Math.abs(this.pendingWheelDeg) > 0.001) {
       const blend = 1 - Math.exp(-this.cfg.wheelSmoothingRate * deltaSec);
@@ -156,9 +172,6 @@ export class InputSystem {
     return keyboardDelta + wheelDelta;
   }
 
-  /**
-   * Detaches all DOM event listeners cleanly.
-   */
   destroy() {
     if (this.isDestroyed) {
       return;

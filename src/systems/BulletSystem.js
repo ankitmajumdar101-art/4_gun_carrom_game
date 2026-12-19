@@ -2,11 +2,13 @@ import { GAME_CONFIG } from '../config/gameConfig.js';
 import { Bullet } from '../entities/Bullet.js';
 import { isPointInsideBounds } from '../utils/MathUtils.js';
 
-const BULLET_TEXTURE_KEY = 'player_bullet';
+const NORMAL_BULLET_TEXTURE_KEY = 'player_bullet';
+const DISRUPTED_BULLET_TEXTURE_KEY = 'player_bullet_disrupted';
 
 /**
  * Manages pooled player bullets, firing cooldown enforcement,
- * procedural bullet texture generation, and strict damage-boundary cleanup.
+ * procedural normal & disrupted bullet textures, zigzag trajectory updates,
+ * and strict damage-boundary cleanup.
  */
 export class BulletSystem {
   /**
@@ -17,11 +19,13 @@ export class BulletSystem {
     this.scene = scene;
     this.damageBounds = damageBounds;
     this.bulletCfg = GAME_CONFIG.bullets;
+    this.disruptCfg = GAME_CONFIG.bulletDisruption;
     this.firingCfg = GAME_CONFIG.firing;
 
     this.lastFireTimeMs = -Infinity;
+    this.volleyCounter = 0;
 
-    this.createBulletTexture();
+    this.createBulletTextures();
 
     this.group = scene.physics.add.group({
       classType: Bullet,
@@ -31,21 +35,35 @@ export class BulletSystem {
 
     // Pre-allocate initial pool so normal firing creates zero runtime objects.
     for (let i = 0; i < this.bulletCfg.poolSize; i += 1) {
-      const bullet = new Bullet(scene, -100, -100, BULLET_TEXTURE_KEY);
+      const bullet = new Bullet(scene, -100, -100, NORMAL_BULLET_TEXTURE_KEY);
       this.group.add(bullet, true);
       bullet.deactivate();
     }
   }
 
   /**
-   * Generates a crisp glowing yellow-orange capsule projectile texture procedurally.
+   * Generates crisp procedural textures for normal yellow/orange and disrupted purple bullets.
    */
-  createBulletTexture() {
-    if (this.scene.textures.exists(BULLET_TEXTURE_KEY)) {
+  createBulletTextures() {
+    const { colors } = this.bulletCfg;
+    this.createCapsuleTexture(NORMAL_BULLET_TEXTURE_KEY, colors.core, colors.mid, colors.glow);
+    this.createCapsuleTexture(
+      DISRUPTED_BULLET_TEXTURE_KEY,
+      colors.disruptedCore,
+      colors.disruptedMid,
+      colors.disruptedGlow
+    );
+  }
+
+  /**
+   * Helper to render a glowing capsule projectile texture once.
+   */
+  createCapsuleTexture(key, coreColor, midColor, glowColor) {
+    if (this.scene.textures.exists(key)) {
       return;
     }
 
-    const { length, radius, colors } = this.bulletCfg;
+    const { length, radius } = this.bulletCfg;
     const width = length + 14;
     const height = radius * 2 + 14;
     const cx = width / 2;
@@ -53,67 +71,93 @@ export class BulletSystem {
 
     const g = this.scene.make.graphics({ x: 0, y: 0, add: false });
 
-    // Soft outer orange halo
-    g.fillStyle(colors.glow, 0.25);
-    g.fillRoundedRect(cx - length / 2 - 4, cy - radius - 4, length + 8, (radius + 4) * 2, radius + 4);
+    g.fillStyle(glowColor, 0.25);
+    g.fillRoundedRect(
+      cx - length / 2 - 4,
+      cy - radius - 4,
+      length + 8,
+      (radius + 4) * 2,
+      radius + 4
+    );
 
-    // Stronger orange-amber mid glow
-    g.fillStyle(colors.glow, 0.65);
-    g.fillRoundedRect(cx - length / 2 - 1, cy - radius - 1.5, length + 2, (radius + 1.5) * 2, radius + 1.5);
+    g.fillStyle(glowColor, 0.65);
+    g.fillRoundedRect(
+      cx - length / 2 - 1,
+      cy - radius - 1.5,
+      length + 2,
+      (radius + 1.5) * 2,
+      radius + 1.5
+    );
 
-    // Bright amber body
-    g.fillStyle(colors.mid, 1);
+    g.fillStyle(midColor, 1);
     g.fillRoundedRect(cx - length / 2, cy - radius + 0.5, length, (radius - 0.5) * 2, radius - 0.5);
 
-    // Hot white-yellow nose core
-    g.fillStyle(colors.core, 1);
+    g.fillStyle(coreColor, 1);
     g.fillEllipse(cx + length * 0.16, cy, length * 0.52, radius * 1.15);
 
-    g.generateTexture(BULLET_TEXTURE_KEY, width, height);
+    g.generateTexture(key, width, height);
     g.destroy();
   }
 
   /**
-   * Fires a synchronized volley from all provided barrel tips if cooldown has elapsed.
-   * @param {Array<{ x: number, y: number, angleRad: number }>} barrelTips
-   * @returns {boolean} True if a volley was fired, false if blocked by cooldown.
+   * Fires a synchronized volley from all unblocked barrel tips if cooldown has elapsed.
+   * @param {Array<{ index: number, x: number, y: number, angleRad: number }>} barrelTips
+   * @param {{
+   *   isBarrelBlocked?: (index: number) => boolean,
+   *   isDisrupted?: boolean,
+   * }} [options]
+   * @returns {{ fired: boolean, firedIndices: number[] }}
    */
-  tryFireVolley(barrelTips) {
+  tryFireVolley(barrelTips, options = {}) {
     const now = this.scene.time.now;
     if (now - this.lastFireTimeMs < this.firingCfg.cooldownMs) {
-      return false;
+      return { fired: false, firedIndices: [] };
     }
 
-    this.lastFireTimeMs = now;
-    let firedCount = 0;
+    const isBarrelBlocked = options.isBarrelBlocked ?? (() => false);
+    const isDisrupted = Boolean(options.isDisrupted);
+    const textureKey = isDisrupted ? DISRUPTED_BULLET_TEXTURE_KEY : NORMAL_BULLET_TEXTURE_KEY;
 
+    const firedIndices = [];
     for (let i = 0; i < barrelTips.length; i += 1) {
       const tip = barrelTips[i];
+      if (isBarrelBlocked(tip.index)) {
+        continue;
+      }
+
       if (!isPointInsideBounds(tip.x, tip.y, this.damageBounds)) {
         continue;
       }
 
-      const bullet = this.group.get(tip.x, tip.y, BULLET_TEXTURE_KEY);
+      const bullet = this.group.get(tip.x, tip.y, textureKey);
       if (bullet) {
-        bullet.fire(
-          tip.x,
-          tip.y,
-          tip.angleRad,
-          this.bulletCfg.speed,
-          this.bulletCfg.damage
-        );
-        firedCount += 1;
+        const initialSign = (this.volleyCounter + tip.index) % 2 === 0 ? 1 : -1;
+        bullet.fire(tip.x, tip.y, tip.angleRad, this.bulletCfg.speed, this.bulletCfg.damage, {
+          isDisrupted,
+          textureKey,
+          lateralSpeedPxPerSec: this.disruptCfg.lateralSpeedPxPerSec,
+          halfPeriodSec: this.disruptCfg.halfPeriodSec,
+          forwardSpeedMultiplier: this.disruptCfg.forwardSpeedMultiplier,
+          initialSign,
+        });
+        firedIndices.push(tip.index);
       }
     }
 
-    return firedCount > 0;
+    if (firedIndices.length > 0) {
+      this.lastFireTimeMs = now;
+      this.volleyCounter += 1;
+      return { fired: true, firedIndices };
+    }
+
+    return { fired: false, firedIndices };
   }
 
   /**
-   * Enforces strict rectangular damage boundary limits on all active bullets.
-   * Bullets reaching or crossing the boundary are immediately deactivated and pooled.
+   * Updates disrupted zigzag bullet trajectories and enforces strict damage boundary limits.
+   * @param {number} deltaSec
    */
-  update() {
+  update(deltaSec) {
     const children = this.group.getChildren();
     for (let i = 0; i < children.length; i += 1) {
       const bullet = children[i];
@@ -121,10 +165,29 @@ export class BulletSystem {
         continue;
       }
 
+      if (bullet.isDisrupted) {
+        bullet.updateTrajectory(deltaSec);
+      }
+
       if (!isPointInsideBounds(bullet.x, bullet.y, this.damageBounds)) {
         bullet.deactivate();
       }
     }
+  }
+
+  /**
+   * Deactivates all active bullets and resets cooldown (used on Game Over / Restart).
+   */
+  clearAll() {
+    const children = this.group.getChildren();
+    for (let i = 0; i < children.length; i += 1) {
+      const bullet = children[i];
+      if (bullet.active || bullet.visible) {
+        bullet.deactivate();
+      }
+    }
+    this.lastFireTimeMs = -Infinity;
+    this.volleyCounter = 0;
   }
 
   /**
@@ -136,16 +199,13 @@ export class BulletSystem {
   }
 
   /**
-   * Returns the number of currently active bullets (useful for debugging/tests).
+   * Returns the number of currently active bullets.
    * @returns {number}
    */
   getActiveCount() {
     return this.group.countActive(true);
   }
 
-  /**
-   * Destroys the bullet pool cleanly.
-   */
   destroy() {
     this.group.clear(true, true);
   }

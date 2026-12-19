@@ -49,6 +49,8 @@ export const GAME_CONFIG = {
     barrelWidth: 14,
     muzzleTipOffset: 2, // Extra offset past drawn muzzle edge for bullet spawn.
     muzzleFlashDurationMs: 75,
+    barrelHitboxPadding: 4, // Extra forgiveness radius around each rotating barrel segment.
+    damageFlashDurationMs: 180,
     colors: {
       baseShadow: 0x05080c,
       outerRing: 0x475569,
@@ -63,6 +65,24 @@ export const GAME_CONFIG = {
       rivet: 0xcbd5e1,
       muzzleFlashOuter: 0xf97316,
       muzzleFlashInner: 0xfef08a,
+      blockedCross: 0xef4444,
+      blockedGlow: 0xf87171,
+      rotationLock: 0x38bdf8,
+      disruptionRing: 0xc084fc,
+      damageFlash: 0xef4444,
+    },
+  },
+
+  health: {
+    maxHealth: 100,
+    highThresholdRatio: 0.6, // >60% green
+    mediumThresholdRatio: 0.3, // >30% yellow/orange, <=30% red
+    colors: {
+      high: 0x22c55e,
+      medium: 0xf59e0b,
+      critical: 0xef4444,
+      background: 0x0f172a,
+      border: 0x475569,
     },
   },
 
@@ -81,17 +101,31 @@ export const GAME_CONFIG = {
       core: 0xfef9c3,
       mid: 0xfbbf24,
       glow: 0xf97316,
+      disruptedCore: 0xf3e8ff,
+      disruptedMid: 0xc084fc,
+      disruptedGlow: 0x7c3aed,
     },
+  },
+
+  bulletDisruption: {
+    /**
+     * Controlled zigzag trajectory parameters applied only to bullets fired
+     * while bullet disruption is active.
+     */
+    lateralSpeedPxPerSec: 230, // Sideways weave speed perpendicular to barrel direction.
+    halfPeriodSec: 0.1, // Duration between left/right direction flips (full cycle = 0.2s).
+    forwardSpeedMultiplier: 0.96, // Keeps forward speed brisk and readable.
   },
 
   enemies: {
     spawnIntervalMs: 1500, // 1.5 seconds between spawn attempts.
     maxActive: 6,
-    minSpeed: 80, // Pixels per second.
-    maxSpeed: 150, // Pixels per second.
-    spawnMargin: 48, // Distance outside the 1280x720 canvas edge where planes spawn.
-    cleanupMargin: 150, // Extended off-screen margin where planes are recycled.
+    minSpeed: 80, // Fallback speed bounds; per-type speeds live in EnemyTypeConfig.js.
+    maxSpeed: 150,
+    spawnMargin: 52, // Distance outside the 1280x720 canvas edge where planes spawn.
+    cleanupMargin: 160, // Extended off-screen margin where planes are recycled.
     hitboxRadius: 18,
+    minBombReleaseDistFromTurret: 115, // Prevents bombs spawning directly on the turret.
     poolSize: 12,
     maxPoolSize: 24,
     pathWeights: {
@@ -103,16 +137,6 @@ export const GAME_CONFIG = {
     curveAmplitudeMax: 85,
     curveFrequencyMin: 0.5,
     curveFrequencyMax: 1.05,
-    colors: {
-      hull: 0xdc2626,
-      hullDark: 0x991b1b,
-      hullHighlight: 0xf87171,
-      wingStripe: 0xfca5a5,
-      cockpit: 0x0f172a,
-      cockpitGloss: 0x38bdf8,
-      thrusterOuter: 0xf97316,
-      thrusterInner: 0xfef08a,
-    },
   },
 
   explosions: {
@@ -124,6 +148,30 @@ export const GAME_CONFIG = {
     particleMaxSpeed: 175,
     particleLifespanMs: 360,
     colors: [0xfef08a, 0xfbbf24, 0xf97316, 0xef4444],
+
+    bombNeutralize: {
+      particleCount: 9,
+      shockwaveDurationMs: 180,
+      shockwaveStartRadius: 4,
+      shockwaveEndRadius: 24,
+      ringColor: 0x38bdf8,
+    },
+
+    heavyBombImpact: {
+      particleCount: 24,
+      shockwaveDurationMs: 360,
+      shockwaveStartRadius: 10,
+      shockwaveEndRadius: 74,
+      ringColor: 0xef4444,
+    },
+
+    turretDestroyed: {
+      particleCount: 42,
+      shockwaveDurationMs: 650,
+      shockwaveStartRadius: 14,
+      shockwaveEndRadius: 145,
+      ringColor: 0xf97316,
+    },
   },
 };
 
