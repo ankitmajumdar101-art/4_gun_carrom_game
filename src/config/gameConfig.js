@@ -16,10 +16,10 @@ export const GAME_CONFIG = {
      * bullets are strictly confined inside it.
      */
     boundaryMargin: {
-      top: 56,
-      right: 56,
-      bottom: 56,
-      left: 56,
+      top: 20,
+      right: 96,
+      bottom: 20,
+      left: 96,
     },
     gridMinorSize: 32,
     gridMajorSize: 128,

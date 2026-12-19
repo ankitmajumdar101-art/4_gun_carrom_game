@@ -39,7 +39,7 @@ npm run preview
 | --- | --- |
 | Rotate clockwise | `Right Arrow`, `Up Arrow`, or Mouse Scroll Up |
 | Rotate anticlockwise | `Left Arrow`, `Down Arrow`, or Mouse Scroll Down |
-| Fire 4-barrel volley | `Right Mouse Button` or `Enter` |
+| Fire 4-barrel volley | `Left Mouse Button`, `Right Mouse Button`, or `Enter` |
 
 Notes:
 
@@ -99,7 +99,7 @@ All major gameplay and visual constants live in `src/config/gameConfig.js`:
 | Parameter | Path | Default |
 | --- | --- | --- |
 | Resolution | `GAME_CONFIG.width / height` | `1280 × 720` |
-| Damage boundary inset | `GAME_CONFIG.battlefield.boundaryMargin` | `56` px each side |
+| Damage boundary inset | `GAME_CONFIG.battlefield.boundaryMargin` | `top/bottom: 20 px`, `left/right: 96 px` (`1088 × 680`, `16:10` ratio) |
 | Initial barrel angle | `GAME_CONFIG.turret.initialAngleDeg` | `45` deg |
 | Keyboard rotation speed | `GAME_CONFIG.turret.keyboardRotationSpeedDegPerSec` | `150` deg/s |
 | Mouse wheel increment | `GAME_CONFIG.turret.mouseWheelRotationStepDeg` | `8` deg |

@@ -98,11 +98,11 @@ export class InputSystem {
   }
 
   /**
-   * Handles right mouse button click to trigger a single firing volley.
+   * Handles left or right mouse button click to trigger a single firing volley.
    * @param {MouseEvent} event
    */
   onMouseDown(event) {
-    if (event.button === 2) {
+    if (event.button === 0 || event.button === 2) {
       event.preventDefault();
       this.onFireRequested();
     }
