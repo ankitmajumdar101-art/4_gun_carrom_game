@@ -28,6 +28,7 @@ export class InputSystem {
     this.onFireRequested = callbacks.onFireRequested ?? (() => {});
     this.isRotationDisabled = callbacks.isRotationDisabled ?? (() => false);
     this.isInputEnabled = callbacks.isInputEnabled ?? (() => true);
+    this.shouldIgnorePointerDown = callbacks.shouldIgnorePointerDown ?? (() => false);
 
     this.cfg = GAME_CONFIG.turret;
     this.heldKeys = new Set();
@@ -101,11 +102,33 @@ export class InputSystem {
   }
 
   /**
+   * Converts a browser mouse event to logical 1280x720 canvas coordinates.
+   * @param {MouseEvent} event
+   * @returns {{ x: number, y: number }}
+   */
+  clientToGameCoords(event) {
+    const rect = this.canvas.getBoundingClientRect();
+    const scaleX = rect.width > 0 ? GAME_CONFIG.width / rect.width : 1;
+    const scaleY = rect.height > 0 ? GAME_CONFIG.height / rect.height : 1;
+    return {
+      x: (event.clientX - rect.left) * scaleX,
+      y: (event.clientY - rect.top) * scaleY,
+    };
+  }
+
+  /**
    * Handles left or right mouse button click to trigger a single firing volley.
+   * Ignores clicks landing on interactive HUD buttons (e.g. Mute/Unmute).
    * @param {MouseEvent} event
    */
   onMouseDown(event) {
     if (event.button === 0 || event.button === 2) {
+      const coords = this.clientToGameCoords(event);
+      if (this.shouldIgnorePointerDown(coords.x, coords.y)) {
+        event.preventDefault();
+        return;
+      }
+
       event.preventDefault();
       if (this.isInputEnabled()) {
         this.onFireRequested();

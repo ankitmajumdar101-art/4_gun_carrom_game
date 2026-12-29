@@ -1,8 +1,13 @@
 import { BOMB_TYPES } from './BombConfig.js';
 
 /**
- * Data-driven configuration for all five Phase 2 enemy aircraft types.
- * Spawn weights sum to 100 for easy readability, though any positive weights work.
+ * Data-driven configuration for all five enemy aircraft types.
+ * Primary colours match Phase 3 identity specification:
+ * - Scout Aircraft: #94A3B8
+ * - Barrel Jammer Aircraft: #EAB308
+ * - Rotation Disabler Aircraft: #0EA5E9
+ * - Bullet Disruptor Aircraft: #A855F7
+ * - Heavy Destroyer Aircraft: #EF4444
  */
 
 export const ENEMY_TYPE_IDS = Object.freeze({
@@ -18,7 +23,7 @@ export const ENEMY_TYPES = Object.freeze([
     id: ENEMY_TYPE_IDS.SCOUT,
     name: 'Scout Aircraft',
     textureKey: 'enemy_scout',
-    spawnWeight: 45,
+    spawnWeight: 45, // Fallback Extreme weight; stage weights live in DifficultyConfig.js.
     minSpeed: 115,
     maxSpeed: 165,
     hitboxRadius: 15,
@@ -28,10 +33,10 @@ export const ENEMY_TYPES = Object.freeze([
     initialAttackDelayMinMs: 0,
     initialAttackDelayMaxMs: 0,
     colors: {
-      hull: 0xcbd5e1,
-      hullDark: 0x64748b,
-      hullHighlight: 0xf1f5f9,
-      accent: 0x94a3b8,
+      hull: 0x94a3b8, // #94A3B8
+      hullDark: 0x475569,
+      hullHighlight: 0xe2e8f0,
+      accent: 0xcbd5e1,
       cockpit: 0x0f172a,
       cockpitGloss: 0x38bdf8,
       thrusterOuter: 0x60a5fa,
@@ -52,8 +57,8 @@ export const ENEMY_TYPES = Object.freeze([
     initialAttackDelayMinMs: 650,
     initialAttackDelayMaxMs: 1400,
     colors: {
-      hull: 0xfacc15,
-      hullDark: 0xb45309,
+      hull: 0xeab308, // #EAB308
+      hullDark: 0xa16207,
       hullHighlight: 0xfef08a,
       accent: 0x1e293b,
       cockpit: 0x1f2937,
@@ -76,7 +81,7 @@ export const ENEMY_TYPES = Object.freeze([
     initialAttackDelayMinMs: 750,
     initialAttackDelayMaxMs: 1600,
     colors: {
-      hull: 0x0ea5e9,
+      hull: 0x0ea5e9, // #0EA5E9
       hullDark: 0x0369a1,
       hullHighlight: 0x7dd3fc,
       accent: 0xe0f2fe,
@@ -100,10 +105,10 @@ export const ENEMY_TYPES = Object.freeze([
     initialAttackDelayMinMs: 800,
     initialAttackDelayMaxMs: 1700,
     colors: {
-      hull: 0xa855f7,
+      hull: 0xa855f7, // #A855F7
       hullDark: 0x6b21a8,
       hullHighlight: 0xe9d5ff,
-      accent: 0xc084fc,
+      accent: 0xd8b4fe,
       cockpit: 0x1e1b4b,
       cockpitGloss: 0xf0abfc,
       thrusterOuter: 0xc026d3,
@@ -124,12 +129,12 @@ export const ENEMY_TYPES = Object.freeze([
     initialAttackDelayMinMs: 1000,
     initialAttackDelayMaxMs: 2000,
     colors: {
-      hull: 0xdc2626,
-      hullDark: 0x7f1d1d,
-      hullHighlight: 0xf87171,
+      hull: 0xef4444, // #EF4444
+      hullDark: 0x991b1b,
+      hullHighlight: 0xfca5a5,
       accent: 0xfbbf24,
       cockpit: 0x0f172a,
-      cockpitGloss: 0xfca5a5,
+      cockpitGloss: 0xfecaca,
       thrusterOuter: 0xf97316,
       thrusterInner: 0xfef08a,
     },
@@ -142,21 +147,34 @@ export const ENEMY_TYPES_BY_ID = Object.freeze(
 
 /**
  * Selects an enemy aircraft configuration using weighted random sampling.
+ * When stageWeights is supplied, only types with weight > 0 can be selected.
+ * @param {Record<string, number>} [stageWeights]
  * @returns {(typeof ENEMY_TYPES)[number]}
  */
-export function pickWeightedEnemyType() {
+export function pickWeightedEnemyType(stageWeights) {
+  const candidates = [];
   let totalWeight = 0;
-  for (let i = 0; i < ENEMY_TYPES.length; i += 1) {
-    totalWeight += ENEMY_TYPES[i].spawnWeight;
-  }
 
-  let roll = Math.random() * totalWeight;
   for (let i = 0; i < ENEMY_TYPES.length; i += 1) {
-    roll -= ENEMY_TYPES[i].spawnWeight;
-    if (roll <= 0) {
-      return ENEMY_TYPES[i];
+    const type = ENEMY_TYPES[i];
+    const weight = stageWeights ? stageWeights[type.id] ?? 0 : type.spawnWeight;
+    if (weight > 0) {
+      candidates.push({ type, weight });
+      totalWeight += weight;
     }
   }
 
-  return ENEMY_TYPES[0];
+  if (candidates.length === 0 || totalWeight <= 0) {
+    return ENEMY_TYPES[0];
+  }
+
+  let roll = Math.random() * totalWeight;
+  for (let i = 0; i < candidates.length; i += 1) {
+    roll -= candidates[i].weight;
+    if (roll <= 0) {
+      return candidates[i].type;
+    }
+  }
+
+  return candidates[0].type;
 }

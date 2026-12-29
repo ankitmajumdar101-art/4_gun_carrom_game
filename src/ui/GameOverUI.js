@@ -1,8 +1,12 @@
 import { GAME_CONFIG } from '../config/gameConfig.js';
 
 /**
- * Clean tactical Game Over overlay inside the scaled 1280x720 canvas.
- * Contains heading, destruction message, and a single Restart Game button.
+ * Tactical Game Over overlay displaying final gameplay statistics:
+ * - Final Score & High Score
+ * - NEW HIGH SCORE badge when beaten during the run
+ * - Total Survival Time (MM:SS)
+ * - Highest Difficulty Stage reached
+ * - Restart Game button (uses pointerup so clicking never leaks a shot)
  */
 export class GameOverUI {
   /**
@@ -20,21 +24,19 @@ export class GameOverUI {
     this.container.setDepth(100);
     this.container.setVisible(false);
 
-    // Full-screen semi-transparent backdrop blocking clicks behind the overlay.
     const backdrop = scene.add.rectangle(
       cx,
       cy,
       GAME_CONFIG.width,
       GAME_CONFIG.height,
       0x030712,
-      0.72
+      0.76
     );
     backdrop.setInteractive();
     this.container.add(backdrop);
 
-    // Center card
-    const cardW = 420;
-    const cardH = 220;
+    const cardW = 440;
+    const cardH = 326;
     const card = scene.add.graphics();
     card.fillStyle(0x0f172a, 0.96);
     card.fillRoundedRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 12);
@@ -42,7 +44,7 @@ export class GameOverUI {
     card.strokeRoundedRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 12);
     this.container.add(card);
 
-    const heading = scene.add.text(cx, cy - 58, 'GAME OVER', {
+    const heading = scene.add.text(cx, cy - 118, 'GAME OVER', {
       fontFamily: 'system-ui, -apple-system, sans-serif',
       fontSize: '36px',
       fontStyle: 'bold',
@@ -52,18 +54,63 @@ export class GameOverUI {
     heading.setOrigin(0.5);
     this.container.add(heading);
 
-    const message = scene.add.text(cx, cy - 10, 'The firing machine has been destroyed.', {
+    this.newHighScoreBadge = scene.add.text(cx, cy - 80, '★ NEW HIGH SCORE ★', {
       fontFamily: 'system-ui, -apple-system, sans-serif',
-      fontSize: '16px',
-      color: '#cbd5e1',
+      fontSize: '14px',
+      fontStyle: 'bold',
+      color: '#fef08a',
+      backgroundColor: '#854d0e',
+      padding: { x: 10, y: 3 },
     });
-    message.setOrigin(0.5);
-    this.container.add(message);
+    this.newHighScoreBadge.setOrigin(0.5);
+    this.newHighScoreBadge.setVisible(false);
+    this.container.add(this.newHighScoreBadge);
+
+    // Compact 2x2 stat rows box
+    const statsBoxW = 368;
+    const statsBoxH = 122;
+    const statsBoxY = cy - 52;
+    const statsBg = scene.add.graphics();
+    statsBg.fillStyle(0x070c14, 0.85);
+    statsBg.fillRoundedRect(cx - statsBoxW / 2, statsBoxY, statsBoxW, statsBoxH, 8);
+    statsBg.lineStyle(1, 0x334155, 0.8);
+    statsBg.strokeRoundedRect(cx - statsBoxW / 2, statsBoxY, statsBoxW, statsBoxH, 8);
+    this.container.add(statsBg);
+
+    const labelStyle = {
+      fontFamily: 'system-ui, -apple-system, sans-serif',
+      fontSize: '13px',
+      fontStyle: 'bold',
+      color: '#94a3b8',
+    };
+    const valueStyle = {
+      fontFamily: 'system-ui, -apple-system, sans-serif',
+      fontSize: '14px',
+      fontStyle: 'bold',
+      color: '#f8fafc',
+    };
+
+    const rowXLeft = cx - statsBoxW / 2 + 20;
+    const rowXRight = cx + statsBoxW / 2 - 20;
+
+    const addStatRow = (y, label, initialVal, color) => {
+      const l = scene.add.text(rowXLeft, y, label, labelStyle);
+      l.setOrigin(0, 0.5);
+      const v = scene.add.text(rowXRight, y, initialVal, { ...valueStyle, color });
+      v.setOrigin(1, 0.5);
+      this.container.add([l, v]);
+      return v;
+    };
+
+    this.finalScoreText = addStatRow(statsBoxY + 20, 'FINAL SCORE', '0', '#fbbf24');
+    this.highScoreText = addStatRow(statsBoxY + 47, 'HIGH SCORE', '0', '#e2e8f0');
+    this.survivalTimeText = addStatRow(statsBoxY + 74, 'SURVIVAL TIME', '00:00', '#38bdf8');
+    this.highestStageText = addStatRow(statsBoxY + 101, 'HIGHEST STAGE', 'STAGE 1 · EASY', '#94a3b8');
 
     // Restart button
-    const btnW = 190;
+    const btnW = 196;
     const btnH = 46;
-    const btnY = cy + 52;
+    const btnY = cy + 114;
 
     this.btnBg = scene.add.graphics();
     this.drawButton(cx, btnY, btnW, btnH, 0x0284c7, 0x38bdf8);
@@ -107,7 +154,25 @@ export class GameOverUI {
     this.btnBg.strokeRoundedRect(cx - w / 2, cy - h / 2, w, h, 8);
   }
 
-  show() {
+  /**
+   * Populates final session statistics and displays the overlay.
+   * @param {{
+   *   score: number,
+   *   highScore: number,
+   *   isNewHighScore: boolean,
+   *   survivalTime: string,
+   *   highestStage: { stage: number, name: string, accentColor: string },
+   * }} stats
+   */
+  show(stats) {
+    if (stats) {
+      this.finalScoreText.setText(String(stats.score));
+      this.highScoreText.setText(String(stats.highScore));
+      this.survivalTimeText.setText(stats.survivalTime);
+      this.highestStageText.setText(`STAGE ${stats.highestStage.stage} · ${stats.highestStage.name}`);
+      this.highestStageText.setColor(stats.highestStage.accentColor);
+      this.newHighScoreBadge.setVisible(Boolean(stats.isNewHighScore));
+    }
     this.container.setVisible(true);
   }
 

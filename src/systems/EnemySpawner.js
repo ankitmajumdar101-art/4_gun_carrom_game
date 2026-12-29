@@ -26,12 +26,13 @@ export class EnemySpawner {
    * @param {{ x: number, y: number }} turretPos
    * @param {(enemy: EnemyAircraft) => void} [onDropBomb]
    */
-  constructor(scene, viewportBounds, damageBounds, turretPos, onDropBomb = () => {}) {
+  constructor(scene, viewportBounds, damageBounds, turretPos, callbacks = {}) {
     this.scene = scene;
     this.viewportBounds = viewportBounds;
     this.damageBounds = damageBounds;
     this.turretPos = turretPos;
-    this.onDropBomb = onDropBomb;
+    this.onDropBomb = callbacks.onDropBomb ?? (() => {});
+    this.pickEnemyTypeId = callbacks.pickEnemyTypeId ?? (() => pickWeightedEnemyType().id);
 
     this.cfg = GAME_CONFIG.enemies;
     this.isSpawningEnabled = true;
@@ -550,8 +551,8 @@ export class EnemySpawner {
       return null;
     }
 
-    const typeConfig =
-      (forcedTypeId && ENEMY_TYPES_BY_ID[forcedTypeId]) || pickWeightedEnemyType();
+    const chosenTypeId = forcedTypeId ?? this.pickEnemyTypeId();
+    const typeConfig = ENEMY_TYPES_BY_ID[chosenTypeId] ?? pickWeightedEnemyType();
     const pathType = this.pickPathType();
     const plan = this.createFlightPlan(typeConfig, pathType);
     const enemy = this.group.get(plan.x, plan.y, typeConfig.textureKey);

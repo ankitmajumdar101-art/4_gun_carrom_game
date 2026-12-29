@@ -173,6 +173,12 @@ export const GAME_CONFIG = {
       ringColor: 0xf97316,
     },
   },
+
+  audio: {
+    defaultMasterVolume: 0.5, // 50% initial master volume.
+    muteStorageKey: 'four_gun_carrom_shooter_audio_muted_v1',
+    minRepeatGapMs: 55,
+  },
 };
 
 /**

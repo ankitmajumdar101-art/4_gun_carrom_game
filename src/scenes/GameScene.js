@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { BOMB_CONFIGS, BOMB_TYPES } from '../config/BombConfig.js';
+import { SCORE_CONFIG } from '../config/ScoreConfig.js';
 import {
   GAME_CONFIG,
   getCenterPosition,
@@ -7,11 +8,14 @@ import {
   getViewportBounds,
 } from '../config/gameConfig.js';
 import { Turret } from '../entities/Turret.js';
+import { AudioSystem } from '../systems/AudioSystem.js';
 import { BombSystem } from '../systems/BombSystem.js';
 import { BulletSystem } from '../systems/BulletSystem.js';
+import { DifficultySystem } from '../systems/DifficultySystem.js';
 import { EnemySpawner } from '../systems/EnemySpawner.js';
 import { HealthSystem } from '../systems/HealthSystem.js';
 import { InputSystem } from '../systems/InputSystem.js';
+import { ScoreSystem } from '../systems/ScoreSystem.js';
 import { StatusEffectSystem } from '../systems/StatusEffectSystem.js';
 import { GameOverUI } from '../ui/GameOverUI.js';
 import { HUD } from '../ui/HUD.js';
@@ -20,10 +24,12 @@ import { isPointInsideBounds, randomInt } from '../utils/MathUtils.js';
 const SPARK_TEXTURE_KEY = 'explosion_spark';
 
 /**
- * Primary gameplay scene integrating Phase 1 core mechanics with Phase 2:
- * five enemy aircraft types, four specialized bomb types, bullet-to-bomb
- * interception (prioritized over bomb-to-turret hits), independent status
- * effects, player health, minimal HUD, and Game Over / Restart flow.
+ * Primary gameplay scene integrating Phase 1, Phase 2, and Phase 3:
+ * - Progressive survival-time difficulty stages (Easy -> Extreme)
+ * - Scoring, floating point popups, and persistent localStorage high score
+ * - Procedural Web Audio arcade sound effects with persistent mute toggle
+ * - Distinct enemy aircraft colors & silhouettes, slower interceptable bombs
+ * - Independent status effects, health system, HUD, and Game Over / Restart
  */
 export class GameScene extends Phaser.Scene {
   constructor() {
@@ -42,9 +48,13 @@ export class GameScene extends Phaser.Scene {
     this.bombSystem = null;
     this.statusEffects = null;
     this.healthSystem = null;
+    this.difficultySystem = null;
+    this.scoreSystem = null;
+    this.audioSystem = null;
     this.hud = null;
     this.gameOverUI = null;
     this.explosionEmitter = null;
+    this.floatingTexts = new Set();
   }
 
   create() {
@@ -54,8 +64,33 @@ export class GameScene extends Phaser.Scene {
     this.drawBattlefield();
     this.createExplosionTexture();
 
+    this.audioSystem = new AudioSystem();
     this.statusEffects = new StatusEffectSystem(GAME_CONFIG.turret.barrelCount);
-    this.hud = new HUD(this, this.damageBounds);
+
+    this.hud = new HUD(this, this.damageBounds, {
+      initialMuted: this.audioSystem.isMuted(),
+      onToggleMute: () => {
+        const nowMuted = this.audioSystem.toggleMute();
+        this.hud.setMutedState(nowMuted);
+      },
+    });
+
+    this.scoreSystem = new ScoreSystem((score, highScore) => {
+      if (this.hud) {
+        this.hud.updateScore(score, highScore);
+      }
+    });
+
+    this.difficultySystem = new DifficultySystem((newStage) => {
+      if (this.hud) {
+        this.hud.updateStage(newStage);
+        this.hud.showStageNotification(newStage);
+      }
+      if (this.audioSystem) {
+        this.audioSystem.playStageUp();
+      }
+    });
+
     this.healthSystem = new HealthSystem(GAME_CONFIG.health.maxHealth, (hp, maxHp) => {
       if (this.hud) {
         this.hud.updateHealth(hp, maxHp);
@@ -70,7 +105,10 @@ export class GameScene extends Phaser.Scene {
       this.viewportBounds,
       this.damageBounds,
       this.centerPos,
-      (enemy) => this.handleEnemyDropBomb(enemy)
+      {
+        onDropBomb: (enemy) => this.handleEnemyDropBomb(enemy),
+        pickEnemyTypeId: () => this.difficultySystem.pickNextEnemyType().forcedTypeId,
+      }
     );
 
     this.inputSystem = new InputSystem(this, {
@@ -78,16 +116,54 @@ export class GameScene extends Phaser.Scene {
       isRotationDisabled: () =>
         Boolean(this.statusEffects && this.statusEffects.isRotationDisabled()),
       isInputEnabled: () => !this.isGameOver,
+      shouldIgnorePointerDown: (gx, gy) =>
+        Boolean(this.hud && this.hud.isPointOverAudioButton(gx, gy)),
     });
 
     this.gameOverUI = new GameOverUI(this, () => this.restartGame());
 
+    this.bindGameplayEvents();
+
+    // Sync initial HUD values and display Stage 1 — Easy notification cleanly.
+    const initialStage = this.difficultySystem.getCurrentStage();
     this.hud.updateHealth(this.healthSystem.getHealth(), this.healthSystem.getMaxHealth());
+    this.hud.updateScore(this.scoreSystem.getScore(), this.scoreSystem.getHighScore());
+    this.hud.updateTime(this.difficultySystem.getFormattedTime());
+    this.hud.updateStage(initialStage);
+    this.hud.showStageNotification(initialStage);
     this.hud.updateStatusEffects(this.statusEffects);
 
     // Ensure listeners, groups, and emitters are cleaned up on scene shutdown/destroy.
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
     this.events.once(Phaser.Scenes.Events.DESTROY, this.cleanup, this);
+  }
+
+  /**
+   * Decouples scoring, floating score popups, and sound effects from raw
+   * collision logic using confirmed gameplay events.
+   */
+  bindGameplayEvents() {
+    this.events.on('enemyDestroyed', this.onEnemyDestroyedEvent, this);
+    this.events.on('bombNeutralized', this.onBombNeutralizedEvent, this);
+  }
+
+  onEnemyDestroyedEvent({ enemyTypeId, x, y }) {
+    if (this.isGameOver) return;
+    const points = this.scoreSystem.awardEnemyDestroyed(enemyTypeId);
+    if (points > 0) {
+      this.spawnFloatingScore(x, y, `+${points}`, '#fef08a');
+    }
+    this.audioSystem.playEnemyDestroy(enemyTypeId);
+  }
+
+  onBombNeutralizedEvent({ x, y, color }) {
+    if (this.isGameOver) return;
+    const points = this.scoreSystem.awardBombNeutralized();
+    if (points > 0) {
+      const hex = color ? `#${color.toString(16).padStart(6, '0')}` : '#7dd3fc';
+      this.spawnFloatingScore(x, y, `+${points}`, hex);
+    }
+    this.audioSystem.playBombNeutralize();
   }
 
   /**
@@ -102,11 +178,9 @@ export class GameScene extends Phaser.Scene {
     const g = this.add.graphics();
     g.setDepth(0);
 
-    // Darker outer zone (enemies pass through here safely; bullets cannot enter).
     g.fillStyle(colors.outerZone, 1);
     g.fillRect(0, 0, width, height);
 
-    // Subtle outer grid lines across the full viewport.
     g.lineStyle(1, colors.outerGrid, 0.55);
     g.beginPath();
     for (let x = 0; x <= width; x += gridMinorSize) {
@@ -119,11 +193,9 @@ export class GameScene extends Phaser.Scene {
     }
     g.strokePath();
 
-    // Inner bullet damage area background.
     g.fillStyle(colors.innerZone, 1);
     g.fillRect(b.x, b.y, b.width, b.height);
 
-    // Minor tactical grid inside damage boundary.
     g.lineStyle(1, colors.minorGrid, 0.85);
     g.beginPath();
     for (
@@ -144,7 +216,6 @@ export class GameScene extends Phaser.Scene {
     }
     g.strokePath();
 
-    // Major tactical grid inside damage boundary.
     g.lineStyle(1.5, colors.majorGrid, 0.9);
     g.beginPath();
     for (
@@ -165,7 +236,6 @@ export class GameScene extends Phaser.Scene {
     }
     g.strokePath();
 
-    // Subtle center radar rings & crosshair lines aligned to the fixed turret pivot.
     const cx = this.centerPos.x;
     const cy = this.centerPos.y;
     g.lineStyle(1, colors.centerReticle, 0.35);
@@ -180,14 +250,12 @@ export class GameScene extends Phaser.Scene {
     g.lineTo(cx, b.y + b.height);
     g.strokePath();
 
-    // Prominent layered boundary border marking the exact bullet damage perimeter.
     g.lineStyle(6, colors.boundaryGlow, 0.16);
     g.strokeRect(b.x, b.y, b.width, b.height);
 
     g.lineStyle(2.5, colors.boundaryStroke, 0.92);
     g.strokeRect(b.x, b.y, b.width, b.height);
 
-    // High-visibility amber corner brackets for instant spatial readability.
     const bracketLen = 28;
     g.lineStyle(4, colors.cornerBracket, 0.95);
     g.beginPath();
@@ -209,9 +277,6 @@ export class GameScene extends Phaser.Scene {
     g.strokePath();
   }
 
-  /**
-   * Generates a soft radial spark texture and configures the reusable explosion emitter.
-   */
   createExplosionTexture() {
     if (!this.textures.exists(SPARK_TEXTURE_KEY)) {
       const g = this.make.graphics({ x: 0, y: 0, add: false });
@@ -235,32 +300,24 @@ export class GameScene extends Phaser.Scene {
     this.explosionEmitter.setDepth(30);
   }
 
-  /**
-   * Fires a synchronized volley from all unblocked turret firing mouths.
-   * Respects active bullet disruption by launching zigzag bullets.
-   */
   handleFireVolley() {
     if (this.isGameOver || !this.turret || !this.bulletSystem || !this.statusEffects) {
       return;
     }
 
+    const isDisrupted = this.statusEffects.isBulletDisruptionActive();
     const barrelTips = this.turret.getBarrelTips();
     const result = this.bulletSystem.tryFireVolley(barrelTips, {
       isBarrelBlocked: (index) => this.statusEffects.isBarrelBlocked(index),
-      isDisrupted: this.statusEffects.isBulletDisruptionActive(),
+      isDisrupted,
     });
 
     if (result.fired) {
       this.turret.triggerMuzzleFlash(result.firedIndices);
+      this.audioSystem.playFire(isDisrupted);
     }
   }
 
-  /**
-   * Spawns the appropriate specialized bomb from an attacking enemy aircraft.
-   * Barrel-jamming bombs aim at a dynamically sampled firing mouth world position;
-   * all other bombs aim at the central firing machine.
-   * @param {import('../entities/EnemyAircraft.js').EnemyAircraft} enemy
-   */
   handleEnemyDropBomb(enemy) {
     if (this.isGameOver || !enemy || !enemy.typeConfig || !enemy.typeConfig.bombType) {
       return;
@@ -282,15 +339,12 @@ export class GameScene extends Phaser.Scene {
       targetY = targetBarrel.y;
     }
 
-    this.bombSystem.spawnBomb(bombType, enemy.x, enemy.y, targetX, targetY);
+    const bomb = this.bombSystem.spawnBomb(bombType, enemy.x, enemy.y, targetX, targetY);
+    if (bomb) {
+      this.audioSystem.playBombRelease();
+    }
   }
 
-  /**
-   * Handles bullet interception of any enemy bomb.
-   * Prioritized before bomb-to-turret collisions within the same frame.
-   * @param {import('../entities/Bullet.js').Bullet} bullet
-   * @param {import('../entities/EnemyBomb.js').EnemyBomb} bomb
-   */
   handleBulletBombOverlap(bullet, bomb) {
     if (!bullet.active || !bomb.active || bomb.isNeutralized || bomb.isConsumed) {
       return;
@@ -314,16 +368,10 @@ export class GameScene extends Phaser.Scene {
         shockwaveDurationMs: neutralCfg.shockwaveDurationMs,
         ringColor,
       });
+      this.events.emit('bombNeutralized', { x: bx, y: by, color: ringColor });
     }
   }
 
-  /**
-   * Arcade Physics overlap handler between active bullets and enemy aircraft.
-   * Strictly enforces that both objects are inside the bullet damage boundary
-   * and prevents duplicate destruction of the same aircraft.
-   * @param {import('../entities/Bullet.js').Bullet} bullet
-   * @param {import('../entities/EnemyAircraft.js').EnemyAircraft} enemy
-   */
   handleBulletEnemyOverlap(bullet, enemy) {
     if (!bullet.active || !enemy.active || enemy.isDestroyed) {
       return;
@@ -338,17 +386,15 @@ export class GameScene extends Phaser.Scene {
 
     const hitX = enemy.x;
     const hitY = enemy.y;
+    const enemyTypeId = enemy.typeConfig?.id;
     bullet.deactivate();
 
     if (enemy.markDestroyed()) {
       this.spawnExplosion(hitX, hitY);
+      this.events.emit('enemyDestroyed', { enemyTypeId, x: hitX, y: hitY });
     }
   }
 
-  /**
-   * Evaluates remaining active (non-neutralized) enemy bombs against the turret's
-   * exact rotated barrel segments and central circular body.
-   */
   checkBombTurretCollisions() {
     if (this.isGameOver || !this.bombSystem || !this.turret) {
       return;
@@ -368,6 +414,7 @@ export class GameScene extends Phaser.Scene {
           const hitY = bomb.y;
           if (bomb.consume()) {
             this.statusEffects.blockBarrel(hitBarrelIndex, bomb.effectDurationMs);
+            this.audioSystem.playBarrelJam();
             this.spawnExplosion(hitX, hitY, {
               particleCount: 10,
               shockwaveStartRadius: 5,
@@ -379,7 +426,6 @@ export class GameScene extends Phaser.Scene {
           continue;
         }
 
-        // Body-only contact consumes barrel-jamming bombs without jamming any barrel.
         if (this.turret.isCollidingBody(bomb.x, bomb.y, bomb.radius)) {
           const hitX = bomb.x;
           const hitY = bomb.y;
@@ -396,7 +442,6 @@ export class GameScene extends Phaser.Scene {
         continue;
       }
 
-      // Non-barrel-specific bombs hit either the central body or any barrel.
       const hitTurret =
         this.turret.isCollidingBody(bomb.x, bomb.y, bomb.radius) ||
         this.turret.getCollidingBarrelIndex(bomb.x, bomb.y, bomb.radius) >= 0;
@@ -413,6 +458,7 @@ export class GameScene extends Phaser.Scene {
 
       if (bomb.bombType === BOMB_TYPES.ROTATION_DISABLE) {
         this.statusEffects.disableRotation(bomb.effectDurationMs);
+        this.audioSystem.playRotationDisable();
         this.spawnExplosion(hitX, hitY, {
           particleCount: 12,
           shockwaveStartRadius: 6,
@@ -422,6 +468,7 @@ export class GameScene extends Phaser.Scene {
         });
       } else if (bomb.bombType === BOMB_TYPES.BULLET_DISRUPTION) {
         this.statusEffects.enableBulletDisruption(bomb.effectDurationMs);
+        this.audioSystem.playBulletDisruption();
         this.spawnExplosion(hitX, hitY, {
           particleCount: 12,
           shockwaveStartRadius: 6,
@@ -439,13 +486,11 @@ export class GameScene extends Phaser.Scene {
           this.handleGameOver();
           return;
         }
+        this.audioSystem.playPlayerDamage();
       }
     }
   }
 
-  /**
-   * Transitions the session cleanly into Game Over state.
-   */
   handleGameOver() {
     if (this.isGameOver) {
       return;
@@ -458,25 +503,32 @@ export class GameScene extends Phaser.Scene {
 
     this.turret.setDestroyed(true);
     this.spawnExplosion(this.centerPos.x, this.centerPos.y, GAME_CONFIG.explosions.turretDestroyed);
+    this.audioSystem.playGameOver();
 
     this.bulletSystem.clearAll();
     this.bombSystem.clearAll();
     this.enemySpawner.clearAll();
     this.statusEffects.reset();
+    this.hud.hideStageNotification();
     this.hud.updateStatusEffects(this.statusEffects);
 
-    this.gameOverUI.show();
+    this.gameOverUI.show({
+      score: this.scoreSystem.getScore(),
+      highScore: this.scoreSystem.getHighScore(),
+      isNewHighScore: this.scoreSystem.hasNewHighScore(),
+      survivalTime: this.difficultySystem.getFormattedTime(),
+      highestStage: this.difficultySystem.getHighestStage(),
+    });
   }
 
-  /**
-   * Restores all Phase 1 and Phase 2 states cleanly for a fresh gameplay session
-   * without duplicating listeners or leaving stale timers.
-   */
   restartGame() {
     this.isGameOver = false;
     this.gameOverUI.hide();
+    this.clearFloatingScores();
 
     this.statusEffects.reset();
+    this.difficultySystem.reset();
+    this.scoreSystem.reset();
     this.healthSystem.reset();
     this.inputSystem.reset();
 
@@ -489,22 +541,52 @@ export class GameScene extends Phaser.Scene {
     this.enemySpawner.setAttackEnabled(true);
 
     this.turret.reset();
+
+    const startStage = this.difficultySystem.getCurrentStage();
     this.hud.updateHealth(this.healthSystem.getHealth(), this.healthSystem.getMaxHealth());
+    this.hud.updateScore(this.scoreSystem.getScore(), this.scoreSystem.getHighScore());
+    this.hud.updateTime(this.difficultySystem.getFormattedTime());
+    this.hud.updateStage(startStage);
+    this.hud.showStageNotification(startStage);
     this.hud.updateStatusEffects(this.statusEffects);
+
+    this.audioSystem.playRestart();
   }
 
-  /**
-   * Displays a temporary particle burst + expanding shockwave ring at (x, y).
-   * @param {number} x
-   * @param {number} y
-   * @param {{
-   *   particleCount?: number,
-   *   shockwaveStartRadius?: number,
-   *   shockwaveEndRadius?: number,
-   *   shockwaveDurationMs?: number,
-   *   ringColor?: number,
-   * }} [options]
-   */
+  spawnFloatingScore(x, y, label, color) {
+    const txt = this.add.text(x, y, label, {
+      fontFamily: 'system-ui, -apple-system, sans-serif',
+      fontSize: '14px',
+      fontStyle: 'bold',
+      color,
+      stroke: '#020617',
+      strokeThickness: 3,
+    });
+    txt.setOrigin(0.5, 0.5);
+    txt.setDepth(45);
+    this.floatingTexts.add(txt);
+
+    this.tweens.add({
+      targets: txt,
+      y: y - SCORE_CONFIG.floatingTextRisePx,
+      alpha: 0,
+      duration: SCORE_CONFIG.floatingTextDurationMs,
+      ease: 'Cubic.easeOut',
+      onComplete: () => {
+        this.floatingTexts.delete(txt);
+        txt.destroy();
+      },
+    });
+  }
+
+  clearFloatingScores() {
+    for (const txt of this.floatingTexts) {
+      this.tweens.killTweensOf(txt);
+      txt.destroy();
+    }
+    this.floatingTexts.clear();
+  }
+
   spawnExplosion(x, y, options = {}) {
     const expCfg = GAME_CONFIG.explosions;
     const particleCount = options.particleCount ?? expCfg.particleCount;
@@ -534,14 +616,6 @@ export class GameScene extends Phaser.Scene {
     });
   }
 
-  /**
-   * Main frame-rate-independent update loop with explicit collision priority:
-   * 1. Bullet vs Bomb interception (neutralizes before damage/status checks)
-   * 2. Bullet vs Enemy Aircraft
-   * 3. Bomb vs Turret (rotated barrel segments + central body)
-   * @param {number} _time
-   * @param {number} delta
-   */
   update(_time, delta) {
     if (this.isGameOver) {
       return;
@@ -550,7 +624,11 @@ export class GameScene extends Phaser.Scene {
     const safeDeltaMs = Math.min(delta, 50);
     const deltaSec = safeDeltaMs / 1000;
 
-    // 1. Advance active-gameplay status clock.
+    // 1. Advance active-gameplay survival timer, difficulty stage, and status clock.
+    const diffUpdate = this.difficultySystem.update(safeDeltaMs);
+    if (diffUpdate.timeChanged) {
+      this.hud.updateTime(this.difficultySystem.getFormattedTime());
+    }
     this.statusEffects.update(safeDeltaMs);
 
     // 2. Rotate turret (ignored & unqueued while rotation-disabled).
@@ -591,9 +669,18 @@ export class GameScene extends Phaser.Scene {
   }
 
   cleanup() {
+    this.events.off('enemyDestroyed', this.onEnemyDestroyedEvent, this);
+    this.events.off('bombNeutralized', this.onBombNeutralizedEvent, this);
+    this.clearFloatingScores();
+
     if (this.inputSystem) {
       this.inputSystem.destroy();
       this.inputSystem = null;
+    }
+
+    if (this.audioSystem) {
+      this.audioSystem.destroy();
+      this.audioSystem = null;
     }
 
     if (this.bulletSystem) {
