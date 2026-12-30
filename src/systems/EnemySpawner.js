@@ -6,6 +6,7 @@ import {
 } from '../config/EnemyTypeConfig.js';
 import { GAME_CONFIG } from '../config/gameConfig.js';
 import { EnemyAircraft } from '../entities/EnemyAircraft.js';
+import { ensureEnemyAircraftTextures } from '../utils/AircraftArtwork.js';
 import {
   isPointInsideBounds,
   isPointOutsideMargin,
@@ -58,14 +59,10 @@ export class EnemySpawner {
   }
 
   /**
-   * Procedurally builds five distinct top-down aircraft silhouettes (facing +X).
+   * Builds detailed realistic top-down fighter aircraft textures via AircraftArtwork.
    */
   createAllEnemyTextures() {
-    this.createScoutTexture(ENEMY_TYPES_BY_ID[ENEMY_TYPE_IDS.SCOUT]);
-    this.createBarrelJammerTexture(ENEMY_TYPES_BY_ID[ENEMY_TYPE_IDS.BARREL_JAMMER]);
-    this.createRotationDisablerTexture(ENEMY_TYPES_BY_ID[ENEMY_TYPE_IDS.ROTATION_DISABLER]);
-    this.createBulletDisruptorTexture(ENEMY_TYPES_BY_ID[ENEMY_TYPE_IDS.BULLET_DISRUPTOR]);
-    this.createHeavyDestroyerTexture(ENEMY_TYPES_BY_ID[ENEMY_TYPE_IDS.HEAVY_DESTROYER]);
+    ensureEnemyAircraftTextures(this.scene);
   }
 
   /**
@@ -565,12 +562,14 @@ export class EnemySpawner {
   }
 
   /**
-   * Advances spawn timer, updates all active aircraft paths & attack timers,
-   * and recycles aircraft beyond the extended cleanup margin.
+   * Advances spawn timer, updates all active aircraft paths (with restricted-zone
+   * avoidance & exhaust trails), and recycles off-screen aircraft.
    * @param {number} deltaMs
    * @param {number} [speedMultiplier=1]
+   * @param {number} [restrictedRadius=180]
+   * @param {import('../utils/EffectsManager.js').EffectsManager} [effects=null]
    */
-  update(deltaMs, speedMultiplier = 1) {
+  update(deltaMs, speedMultiplier = 1, restrictedRadius = 180, effects = null) {
     const deltaSec = deltaMs / 1000;
 
     if (this.isSpawningEnabled) {
@@ -594,7 +593,9 @@ export class EnemySpawner {
         this.damageBounds,
         this.turretPos,
         this.isAttackEnabled,
-        speedMultiplier
+        speedMultiplier,
+        restrictedRadius,
+        effects
       );
 
       if (shouldDropBomb) {

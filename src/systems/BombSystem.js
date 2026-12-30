@@ -1,5 +1,6 @@
 import { BOMB_CONFIGS, BOMB_POOL_CONFIG, BOMB_TYPES } from '../config/BombConfig.js';
 import { EnemyBomb } from '../entities/EnemyBomb.js';
+import { ensureBombTextures } from '../utils/AircraftArtwork.js';
 import { isPointOutsideMargin } from '../utils/MathUtils.js';
 
 /**
@@ -33,14 +34,10 @@ export class BombSystem {
   }
 
   /**
-   * Creates four visually distinct bomb shapes/symbols so players can identify
-   * each bomb category at a glance without relying solely on color.
+   * Generates detailed sci-fi textures for all four bomb types via AircraftArtwork.
    */
   createBombTextures() {
-    this.createBarrelJamTexture(BOMB_CONFIGS[BOMB_TYPES.BARREL_JAM]);
-    this.createRotationDisableTexture(BOMB_CONFIGS[BOMB_TYPES.ROTATION_DISABLE]);
-    this.createBulletDisruptionTexture(BOMB_CONFIGS[BOMB_TYPES.BULLET_DISRUPTION]);
-    this.createHealthDamageTexture(BOMB_CONFIGS[BOMB_TYPES.HEALTH_DAMAGE]);
+    ensureBombTextures(this.scene);
   }
 
   /**

@@ -1,15 +1,15 @@
-# 4-Gun Rotational Shooter (Phase 4)
+# 4-Gun Rotational Shooter (Phase 5)
 
-A browser-based, top-down 2D rotational shooting game built with **Phaser.js** and **Vite**. Phase 4 builds on Phases 1–3 by adding **six rare non-attacking RGB power-up aircraft** that grant instant or timed player powers when destroyed, bringing the total to **11 distinct aircraft types** (5 normal enemies + 6 special power-up aircraft).
+A polished, browser-based top-down 2D science-fiction space defence arcade game built with **Phaser.js** and **Vite**. Phase 5 upgrades the full visual presentation, adds an **aircraft restricted zone with smooth predictive avoidance**, introduces a **7-layer animated deep-space parallax background**, upgrades all **11 aircraft** and the **central 4-barrel turret** to detailed procedural metallic artwork, and enhances VFX, recoil, damage states, and holographic UI styling.
 
 ## Technology Stack
 
-- **Phaser.js** (`^3.90.0`) — 2D rendering, Arcade Physics, scaling, particles, and UI
-- **Web Audio API** — procedural arcade sound effects (zero external audio assets)
-- **JavaScript (ES6+ Modules)**
-- **HTML5 & CSS3**
-- **Vite** (`^6.2.0`) — development server and production bundler
-- **Node.js & npm** — dependency management
+- **Phaser.js** (`^3.90.0`) — 2D rendering, Arcade Physics, scaling, particles, tweens, and UI
+- **HTML5 Canvas 2D API** — offscreen procedural metallic textures, planets, nebulae, bombs, and plasma projectiles
+- **Web Audio API** — procedural arcade sound effects (zero external audio files)
+- **JavaScript (ES6+ Modules)**, **HTML5**, **CSS3**, **Vite** (`^6.2.0`)
+
+See [ASSET_CREDITS.md](./ASSET_CREDITS.md) for asset provenance and licensing (100% original procedural project assets).
 
 ## Installation & Running
 
@@ -18,7 +18,7 @@ npm install
 npm run dev
 ```
 
-Open the local URL printed by Vite (default: `http://localhost:5173`).
+Open `http://localhost:5173`. Production build & preview:
 
 ```bash
 npm run build
@@ -42,13 +42,14 @@ npm run preview
 ├── package.json
 ├── vite.config.js
 ├── README.md
-├── public/
-│   └── assets/
+├── ASSET_CREDITS.md
+├── public/assets/
 └── src/
     ├── main.js
     ├── style.css
     ├── config/
     │   ├── gameConfig.js
+    │   ├── VisualConfig.js
     │   ├── EnemyTypeConfig.js
     │   ├── BombConfig.js
     │   ├── DifficultyConfig.js
@@ -73,71 +74,54 @@ npm run preview
     │   ├── ScoreSystem.js
     │   ├── PowerUpSystem.js
     │   ├── PowerUpSpawner.js
+    │   ├── SpaceBackground.js
     │   └── AudioSystem.js
     ├── ui/
     │   ├── HUD.js
     │   ├── PowerUpHUD.js
     │   └── GameOverUI.js
     └── utils/
-        └── MathUtils.js
+        ├── MathUtils.js
+        ├── RestrictedZoneAvoidance.js
+        ├── AircraftArtwork.js
+        └── EffectsManager.js
 ```
 
-## Special RGB Power-Up Aircraft (Phase 4)
+## Phase 5 Highlights
 
-Configured in `src/config/PowerUpConfig.js` and spawned independently by `src/systems/PowerUpSpawner.js`:
+### 1. Aircraft Restricted Zone (`180 px`)
+- Derived dynamically from the existing inner (`120 px`) and outer (`240 px`) surrounding radar circles:
+  `restrictedRadius = innerRadius + (outerRadius - innerRadius) × 0.5 = 180 px`
+- Applies to the **complete collision shape** (+ `14 px` safety margin) of all **5 normal enemy aircraft** and all **6 RGB power-up aircraft**.
+- Predictive tangent steering (`src/utils/RestrictedZoneAvoidance.js`) keeps a consistent turn side per aircraft so planes smoothly curve around the zone and resume their flight paths without teleporting, bouncing, oscillating, or getting stuck.
+- A hard non-penetration guard prevents violation even during low frame rates / lag spikes.
+- **Enemy bombs** and **player bullets** travel freely through the restricted zone; the zone is strictly distinct from the temporary cyan Shield power-up.
 
-- **Movement speed:** `40–60 px/s` (slower than normal enemies, unaffected by Time Slow)
-- **First eligible spawn:** `15 s` after gameplay starts
-- **Subsequent interval:** Random `15–25 s`
-- **Max simultaneous active:** `1` (does not consume normal enemy spawn limits or alter difficulty progression)
-- **Selection:** Equal weighted random selection across all six types
-- **Visual design:** Six unique futuristic silhouettes with pre-generated additive outline layers smoothly HSV-cycling through rainbow RGB colours, plus a consistent coloured power symbol
-- **Rules:** Non-attacking, one-hit destructible by normal/disrupted/Multi-Shot bullets, grant no destruction points, and grant no power if they escape un-destroyed
+### 2. 7-Layer Animated Deep-Space Parallax Background (`SpaceBackground.js`)
+1. Deep space gradient + distant spiral galaxies
+2. Drifting translucent blue/purple/teal nebula clouds
+3. Distant twinkling stars
+4. Nearby stars & floating space dust
+5. Distant shaded ringed gas giant & cratered moon
+6. Slowly rotating cratered asteroids
+7. Occasional shooting stars with glowing trails
 
-| Aircraft | Symbol | Colour | Power | Duration / Value | Effect |
-| --- | :---: | --- | --- | ---: | --- |
-| **Repair Aircraft** | `+` | Green `#22C55E` | Health Recovery | Instant `+25 HP` | Clamped to `100 HP`; never revives; shows actual restored HP; keeps negative effects |
-| **Shield Aircraft** | `◈` | Cyan `#22D3EE` | Protective Shield | `10 s` | Cyan energy dome neutralizes all incoming bombs (no damage, no new debuffs, no interception points); existing debuffs expire normally |
-| **Rapid Fire Aircraft** | `⚡` | Orange `#F97316` | Rapid Fire | `10 s` | Firing cooldown multiplier `0.4` (`200 ms → 80 ms`); manual firing & blocked barrels preserved |
-| **Multi-Shot Aircraft** | `⫶` | Purple `#A855F7` | Triple Shot | `8 s` | `3` bullets per unblocked mouth (`-12°`, `0°`, `+12°`); combines with Bullet Disruption & Rapid Fire |
-| **Freeze Aircraft** | `❄` | Ice blue `#38BDF8` | Time Slow | `8 s` | `0.5×` movement speed for existing and newly spawned normal enemies & bombs; turret, player bullets, power-ups & timers unaffected |
-| **Bonus Aircraft** | `×2` | Gold `#FACC15` | Double Score | `15 s` | `2×` points on enemy destructions & bullet bomb interceptions; golden `×2` HUD badge & doubled floating popups |
+Strictly decorative: zero collisions, zero interference with gameplay or camera coordinates.
 
-### Compatibility & Stacking
-- Different powers can be active simultaneously and expire independently using active gameplay time.
-- Re-collecting an active timed power **refreshes** its duration without stacking strength (no `4×` score, `0.16×` cooldown, or extra bullets).
-- The bullet pool is expanded (`120` initial / `360` max) to support **Rapid Fire + Triple Shot** simultaneously without exhaustion.
-- **ACTIVE POWER-UPS** HUD cards stack cleanly in the bottom-left corner with icon, name, remaining seconds, and countdown progress bar. Power notifications appear briefly at bottom-center without pausing gameplay.
+### 3. Upgraded Aircraft, Turret & VFX
+- **5 realistic top-down metallic enemy fighters** (`src/utils/AircraftArtwork.js`): Scout (`#94A3B8`), Barrel Jammer (`#EAB308`), Rotation Disabler (`#0EA5E9`), Bullet Disruptor (`#A855F7`), Heavy Destroyer (`#EF4444`) with brushed gradients, panel seams, tinted canopy reflections, thruster flames, subtle visual banking on turns, and exhaust trails.
+- **6 futuristic RGB support spacecraft**: detailed metallic hulls with smooth rainbow additive outlines, upright colored symbols, and rainbow exhaust trails.
+- **Central 4-barrel space-defence turret** (`Turret.js`): octagonal armored pedestal, rotating gunmetal platform, glowing animated reactor core, **per-barrel visual recoil animation**, muzzle sparks, and **dynamic HP damage visuals** (clean → scratches → scorch/smoke → pulsing red critical warnings, updated dynamically on healing).
+- **Enhanced projectiles & explosions** (`EffectsManager.js`): directional plasma bolts, detailed sci-fi bombs, explosion flashes, sparks, rotating metallic debris shards, fading smoke puffs, rainbow power-up bursts, and layered Game Over turret destruction.
+- **Holographic sci-fi HUD & Game Over**: dark translucent glass panels, cyan borders, smooth animated HP bar transitions, subtle score-pop scale bounce, and animated Game Over card.
 
-## Normal Enemy Aircraft & Difficulty Stages
+## Existing Gameplay Summary (Phases 1–4)
 
-Configured in `src/config/EnemyTypeConfig.js` and `src/config/DifficultyConfig.js`:
+- **Progressive difficulty stages** (`0 s` Easy → `20 s` Beginner → `40 s` Medium → `60 s` Hard → `90 s+` Extreme).
+- **Enemy bombs** (`90`, `80`, `75`, `60 px/s`): Barrel Jam (`2 s` per hit rotated barrel), Rotation Disable (`2 s`), Bullet Disruption (`3 s` zigzag), Heavy Destructive (`15–25 HP`).
+- **RGB power-ups** (first spawn `15 s`, interval `15–25 s`, max `1` active, `40–60 px/s`): Repair (`+25 HP`), Shield (`10 s`), Rapid Fire (`10 s`, `0.4×` cooldown), Triple Shot (`8 s`, `3` bullets @ `±12°`), Time Slow (`8 s`, `0.5×` enemy/bomb speed), Double Score (`15 s`, `2×` points).
+- **Scoring & Audio**: `+10/+20/+30/+40/+60` aircraft, `+5` bomb neutralization, `localStorage` high score & mute preference, procedural Web Audio SFX (`50%` default master volume).
 
-| Stage | Name | Time | Scout (`#94A3B8`) | Barrel Jammer (`#EAB308`) | Rotation Disabler (`#0EA5E9`) | Bullet Disruptor (`#A855F7`) | Heavy Destroyer (`#EF4444`) |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 1 | **EASY** | 0–20 s | 100% | 0% | 0% | 0% | 0% |
-| 2 | **BEGINNER** | 20–40 s | 75% | 25% | 0% | 0% | 0% |
-| 3 | **MEDIUM** | 40–60 s | 60% | 25% | 15% | 0% | 0% |
-| 4 | **HARD** | 60–90 s | 50% | 25% | 15% | 10% | 0% |
-| 5 | **EXTREME** | 90 s+ | 45% | 20% | 15% | 15% | 5% |
+## Visual Quality Settings
 
-## Enemy Bomb Speeds & Scoring
-
-| Bomb Type | Speed | Effect | Damage |
-| --- | ---: | --- | ---: |
-| **`BARREL_JAM`** | `90 px/s` | Blocks hit rotated barrel (`2 s`) | 0 |
-| **`ROTATION_DISABLE`** | `80 px/s` | Locks rotation (`2 s`) | 0 |
-| **`BULLET_DISRUPTION`** | `75 px/s` | Zigzag bullets (`3 s`) | 0 |
-| **`HEALTH_DAMAGE`** | `60 px/s` | Heavy impact blast | 15–25 HP |
-
-Scoring (`src/config/ScoreConfig.js`, doubled during **Double Score**): Scout `+10`, Barrel Jammer `+20`, Rotation Disabler `+30`, Bullet Disruptor `+40`, Heavy Destroyer `+60`, Bomb neutralization `+5`. High score and audio mute preference persist via `localStorage`.
-
-## Audio System
-
-`src/systems/AudioSystem.js` synthesizes all arcade SFX procedurally via Web Audio API (`50%` default master volume, compressor limiter, repeat throttling, persistent mute button). Phase 4 adds special aircraft destruction, tailored per-power acquisition chimes, shield impact, and power expiration sounds.
-
-## Known Limitations (Phase 4 Scope)
-
-- No power-up inventory, manual activation buttons, shops, coins, permanent upgrades, boss battles, multiplayer, background music, accounts, or backend services are implemented yet.
-- Graphics and audio are procedurally generated rather than external sprite/audio files.
-- Holding a fire button intentionally does not auto-fire.
+Internal quality toggles and the disabled production restricted-zone debug flag live in `src/config/VisualConfig.js`.

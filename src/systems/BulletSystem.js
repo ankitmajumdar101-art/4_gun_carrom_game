@@ -1,5 +1,6 @@
 import { GAME_CONFIG } from '../config/gameConfig.js';
 import { Bullet } from '../entities/Bullet.js';
+import { ensureBulletTextures } from '../utils/AircraftArtwork.js';
 import { degToRad, isPointInsideBounds } from '../utils/MathUtils.js';
 
 const NORMAL_BULLET_TEXTURE_KEY = 'player_bullet';
@@ -42,17 +43,10 @@ export class BulletSystem {
   }
 
   /**
-   * Generates crisp procedural textures for normal yellow/orange and disrupted purple bullets.
+   * Generates crisp directional plasma ammunition textures via AircraftArtwork.
    */
   createBulletTextures() {
-    const { colors } = this.bulletCfg;
-    this.createCapsuleTexture(NORMAL_BULLET_TEXTURE_KEY, colors.core, colors.mid, colors.glow);
-    this.createCapsuleTexture(
-      DISRUPTED_BULLET_TEXTURE_KEY,
-      colors.disruptedCore,
-      colors.disruptedMid,
-      colors.disruptedGlow
-    );
+    ensureBulletTextures(this.scene, NORMAL_BULLET_TEXTURE_KEY, DISRUPTED_BULLET_TEXTURE_KEY);
   }
 
   /**

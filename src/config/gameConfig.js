@@ -23,16 +23,25 @@ export const GAME_CONFIG = {
     },
     gridMinorSize: 32,
     gridMajorSize: 128,
+    /**
+     * Existing surrounding radar circle radii around the central turret.
+     * The aircraft restricted zone is dynamically derived as:
+     *   restrictedRadius = innerRadius + (outerRadius - innerRadius) * restrictedRatio
+     */
+    innerCircleRadius: 120,
+    outerCircleRadius: 240,
+    restrictedZoneRatio: 0.5, // First 50% of distance between inner & outer circle (= 180 px).
     colors: {
-      outerZone: 0x060a10,
-      innerZone: 0x0f1822,
-      outerGrid: 0x111b27,
-      minorGrid: 0x162433,
-      majorGrid: 0x20354a,
+      outerZone: 0x03060c,
+      innerZone: 0x060b14,
+      outerGrid: 0x0f1f33,
+      minorGrid: 0x102338,
+      majorGrid: 0x1b3a58,
       boundaryGlow: 0x38bdf8,
       boundaryStroke: 0x7dd3fc,
       cornerBracket: 0xfbbf24,
-      centerReticle: 0x2c4b66,
+      centerReticle: 0x38bdf8,
+      restrictedStroke: 0x38bdf8,
     },
   },
 
@@ -215,4 +224,14 @@ export function getCenterPosition() {
     x: GAME_CONFIG.width / 2,
     y: GAME_CONFIG.height / 2,
   };
+}
+
+/**
+ * Dynamically computes the aircraft restricted zone radius using the
+ * existing inner and outer surrounding circles:
+ *   restrictedRadius = innerRadius + (outerRadius - innerRadius) * 0.5
+ */
+export function getRestrictedZoneRadius() {
+  const { innerCircleRadius, outerCircleRadius, restrictedZoneRatio } = GAME_CONFIG.battlefield;
+  return innerCircleRadius + (outerCircleRadius - innerCircleRadius) * restrictedZoneRatio;
 }

@@ -38,10 +38,12 @@ export class GameOverUI {
     const cardW = 440;
     const cardH = 326;
     const card = scene.add.graphics();
-    card.fillStyle(0x0f172a, 0.96);
-    card.fillRoundedRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 12);
-    card.lineStyle(2, 0xef4444, 0.9);
-    card.strokeRoundedRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 12);
+    card.fillStyle(0x050b18, 0.94);
+    card.fillRoundedRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 14);
+    card.lineStyle(2.5, 0x38bdf8, 0.35);
+    card.strokeRoundedRect(cx - cardW / 2 - 4, cy - cardH / 2 - 4, cardW + 8, cardH + 8, 16);
+    card.lineStyle(2, 0xef4444, 0.92);
+    card.strokeRoundedRect(cx - cardW / 2, cy - cardH / 2, cardW, cardH, 14);
     this.container.add(card);
 
     const heading = scene.add.text(cx, cy - 118, 'GAME OVER', {
@@ -174,9 +176,19 @@ export class GameOverUI {
       this.newHighScoreBadge.setVisible(Boolean(stats.isNewHighScore));
     }
     this.container.setVisible(true);
+    this.container.setAlpha(0);
+    this.scene.tweens.killTweensOf(this.container);
+    this.scene.tweens.add({
+      targets: this.container,
+      alpha: 1,
+      duration: 280,
+      ease: 'Cubic.easeOut',
+    });
   }
 
   hide() {
+    this.scene.tweens.killTweensOf(this.container);
+    this.container.setAlpha(1);
     this.container.setVisible(false);
   }
 

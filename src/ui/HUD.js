@@ -28,6 +28,8 @@ export class HUD {
     // Cached values to avoid redundant redraws/setText calls each frame.
     this.lastHealth = -1;
     this.lastMaxHealth = -1;
+    this.displayedHealth = this.healthCfg.maxHealth;
+    this.targetHealth = this.healthCfg.maxHealth;
     this.lastScore = -1;
     this.lastHighScore = -1;
     this.lastTimeText = '';
@@ -55,9 +57,9 @@ export class HUD {
     this.panelY = this.damageBounds.y + 12;
 
     const bg = this.scene.add.graphics();
-    bg.fillStyle(0x070c14, 0.82);
+    bg.fillStyle(0x050b18, 0.78);
     bg.fillRoundedRect(this.panelX - 8, this.panelY - 6, 250, 28, 6);
-    bg.lineStyle(1, this.healthCfg.colors.border, 0.72);
+    bg.lineStyle(1.2, 0x38bdf8, 0.45);
     bg.strokeRoundedRect(this.panelX - 8, this.panelY - 6, 250, 28, 6);
     this.container.add(bg);
 
@@ -95,9 +97,9 @@ export class HUD {
     const barH = 28;
 
     const bg = this.scene.add.graphics();
-    bg.fillStyle(0x070c14, 0.82);
+    bg.fillStyle(0x050b18, 0.78);
     bg.fillRoundedRect(cx - barW / 2, y - barH / 2, barW, barH, 6);
-    bg.lineStyle(1, 0x334155, 0.78);
+    bg.lineStyle(1.2, 0x38bdf8, 0.45);
     bg.strokeRoundedRect(cx - barW / 2, y - barH / 2, barW, barH, 6);
 
     // Subtle vertical dividers
@@ -362,14 +364,32 @@ export class HUD {
   updateHealth(current, max) {
     const safeCurrent = Math.max(0, Math.round(current));
     const safeMax = Math.max(1, Math.round(max));
+    this.targetHealth = safeCurrent;
     if (safeCurrent === this.lastHealth && safeMax === this.lastMaxHealth) {
       return;
     }
 
     this.lastHealth = safeCurrent;
     this.lastMaxHealth = safeMax;
+    this.displayedHealth = safeCurrent;
+    this.renderHealthBar(safeCurrent, safeMax);
+  }
 
-    const ratio = Math.max(0, Math.min(1, safeCurrent / safeMax));
+  /**
+   * Smoothly animates the visual HP fill bar toward targetHealth.
+   * @param {number} deltaMs
+   */
+  animateHealth(deltaMs) {
+    const diff = this.targetHealth - this.displayedHealth;
+    if (Math.abs(diff) > 0.15) {
+      this.displayedHealth += diff * Math.min(1, (deltaMs / 1000) * 10);
+      this.renderHealthBar(this.displayedHealth, this.lastMaxHealth || this.healthCfg.maxHealth);
+    }
+  }
+
+  renderHealthBar(displayVal, maxVal) {
+    const safeMax = Math.max(1, Math.round(maxVal));
+    const ratio = Math.max(0, Math.min(1, displayVal / safeMax));
     let fillColor = this.healthCfg.colors.high;
     if (ratio <= this.healthCfg.mediumThresholdRatio) {
       fillColor = this.healthCfg.colors.critical;
@@ -390,13 +410,24 @@ export class HUD {
     this.barGraphics.lineStyle(1, this.healthCfg.colors.border, 0.85);
     this.barGraphics.strokeRoundedRect(this.barX, this.barY, this.barWidth, this.barHeight, 4);
 
-    this.hpValueText.setText(`${safeCurrent}/${safeMax}`);
+    this.hpValueText.setText(`${Math.max(0, Math.round(this.targetHealth))}/${safeMax}`);
   }
 
   updateScore(score, highScore) {
     if (score !== this.lastScore) {
+      const increased = this.lastScore >= 0 && score > this.lastScore;
       this.lastScore = score;
       this.scoreText.setText(String(score));
+      if (increased) {
+        this.scene.tweens.killTweensOf(this.scoreText);
+        this.scoreText.setScale(1.22);
+        this.scene.tweens.add({
+          targets: this.scoreText,
+          scale: 1,
+          duration: 180,
+          ease: 'Back.easeOut',
+        });
+      }
     }
     if (highScore !== this.lastHighScore) {
       this.lastHighScore = highScore;

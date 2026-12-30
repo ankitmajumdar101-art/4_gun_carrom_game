@@ -1,11 +1,11 @@
 import {
-  POWER_UP_IDS,
   POWER_UP_SPAWN_CONFIG,
   POWER_UP_TYPES,
   POWER_UP_TYPES_BY_ID,
   pickWeightedPowerUpType,
 } from '../config/PowerUpConfig.js';
 import { PowerUpAircraft } from '../entities/PowerUpAircraft.js';
+import { ensurePowerUpAircraftTextures } from '../utils/AircraftArtwork.js';
 import {
   isPointInsideBounds,
   isPointOutsideMargin,
@@ -87,230 +87,7 @@ export class PowerUpSpawner {
   }
 
   createAllTextures() {
-    // 1. Repair Aircraft — Broad support shuttle with twin rescue pods & green core glow
-    this.buildAircraftTexturePair(
-      POWER_UP_TYPES_BY_ID[POWER_UP_IDS.REPAIR],
-      68,
-      62,
-      (g, cx, cy, c) => {
-        if (c.isOutline) {
-          g.lineStyle(9, 0xffffff, 0.35);
-          g.strokeRoundedRect(cx - 22, cy - 22, 44, 44, 14);
-          g.lineStyle(4, 0xffffff, 0.95);
-          g.strokeRoundedRect(cx - 22, cy - 22, 44, 44, 14);
-          return;
-        }
-        // Stabilizing rescue wing pods
-        g.fillStyle(c.panelFill, 1);
-        g.fillRoundedRect(cx - 16, cy - 23, 28, 12, 5);
-        g.fillRoundedRect(cx - 16, cy + 11, 28, 12, 5);
-        g.lineStyle(1.6, c.edgeColor, 0.75);
-        g.strokeRoundedRect(cx - 16, cy - 23, 28, 12, 5);
-        g.strokeRoundedRect(cx - 16, cy + 11, 28, 12, 5);
-        // Main support shuttle hull
-        g.fillStyle(c.bodyFill, 1);
-        g.fillRoundedRect(cx - 22, cy - 14, 46, 28, 10);
-        g.lineStyle(2, c.glowColor, 0.9);
-        g.strokeRoundedRect(cx - 22, cy - 14, 46, 28, 10);
-        // Green center halo
-        g.fillStyle(c.glowColor, 0.28);
-        g.fillCircle(cx, cy, 12);
-      }
-    );
-
-    // 2. Shield Aircraft — Wide curved defensive flying-wing cruiser
-    this.buildAircraftTexturePair(
-      POWER_UP_TYPES_BY_ID[POWER_UP_IDS.SHIELD],
-      72,
-      68,
-      (g, cx, cy, c) => {
-        const drawArcHull = () => {
-          g.beginPath();
-          g.moveTo(cx + 26, cy);
-          g.lineTo(cx + 12, cy - 22);
-          g.lineTo(cx - 8, cy - 28);
-          g.lineTo(cx - 22, cy - 16);
-          g.lineTo(cx - 16, cy);
-          g.lineTo(cx - 22, cy + 16);
-          g.lineTo(cx - 8, cy + 28);
-          g.lineTo(cx + 12, cy + 22);
-          g.closePath();
-        };
-        if (c.isOutline) {
-          g.lineStyle(9, 0xffffff, 0.35);
-          drawArcHull();
-          g.strokePath();
-          g.lineStyle(4, 0xffffff, 0.95);
-          drawArcHull();
-          g.strokePath();
-          return;
-        }
-        g.fillStyle(c.bodyFill, 1);
-        drawArcHull();
-        g.fillPath();
-        g.lineStyle(2, c.glowColor, 0.9);
-        drawArcHull();
-        g.strokePath();
-        g.fillStyle(c.glowColor, 0.24);
-        g.fillCircle(cx, cy, 14);
-      }
-    );
-
-    // 3. Rapid Fire Aircraft — Sleek forward-swept speed needle with side darts
-    this.buildAircraftTexturePair(
-      POWER_UP_TYPES_BY_ID[POWER_UP_IDS.RAPID_FIRE],
-      74,
-      60,
-      (g, cx, cy, c) => {
-        const drawDart = () => {
-          g.beginPath();
-          g.moveTo(cx + 30, cy);
-          g.lineTo(cx + 6, cy - 8);
-          g.lineTo(cx + 10, cy - 23);
-          g.lineTo(cx - 10, cy - 16);
-          g.lineTo(cx - 26, cy - 8);
-          g.lineTo(cx - 19, cy);
-          g.lineTo(cx - 26, cy + 8);
-          g.lineTo(cx - 10, cy + 16);
-          g.lineTo(cx + 10, cy + 23);
-          g.lineTo(cx + 6, cy + 8);
-          g.closePath();
-        };
-        if (c.isOutline) {
-          g.lineStyle(9, 0xffffff, 0.35);
-          drawDart();
-          g.strokePath();
-          g.lineStyle(4, 0xffffff, 0.95);
-          drawDart();
-          g.strokePath();
-          return;
-        }
-        g.fillStyle(c.bodyFill, 1);
-        drawDart();
-        g.fillPath();
-        g.lineStyle(2, c.glowColor, 0.9);
-        drawDart();
-        g.strokePath();
-        g.fillStyle(c.glowColor, 0.26);
-        g.fillCircle(cx - 1, cy, 12);
-      }
-    );
-
-    // 4. Multi-Shot Aircraft — Wide triple-boom trident wing craft
-    this.buildAircraftTexturePair(
-      POWER_UP_TYPES_BY_ID[POWER_UP_IDS.MULTI_SHOT],
-      72,
-      68,
-      (g, cx, cy, c) => {
-        const drawTrident = () => {
-          g.beginPath();
-          g.moveTo(cx + 28, cy);
-          g.lineTo(cx + 10, cy - 6);
-          g.lineTo(cx + 22, cy - 22);
-          g.lineTo(cx + 6, cy - 26);
-          g.lineTo(cx - 14, cy - 16);
-          g.lineTo(cx - 22, cy - 20);
-          g.lineTo(cx - 20, cy);
-          g.lineTo(cx - 22, cy + 20);
-          g.lineTo(cx - 14, cy + 16);
-          g.lineTo(cx + 6, cy + 26);
-          g.lineTo(cx + 22, cy + 22);
-          g.lineTo(cx + 10, cy + 6);
-          g.closePath();
-        };
-        if (c.isOutline) {
-          g.lineStyle(9, 0xffffff, 0.35);
-          drawTrident();
-          g.strokePath();
-          g.lineStyle(4, 0xffffff, 0.95);
-          drawTrident();
-          g.strokePath();
-          return;
-        }
-        g.fillStyle(c.bodyFill, 1);
-        drawTrident();
-        g.fillPath();
-        g.lineStyle(2, c.glowColor, 0.9);
-        drawTrident();
-        g.strokePath();
-        g.fillStyle(c.glowColor, 0.28);
-        g.fillCircle(cx - 2, cy, 13);
-      }
-    );
-
-    // 5. Freeze Aircraft — Sharp crystalline 6-point angular star glider
-    this.buildAircraftTexturePair(
-      POWER_UP_TYPES_BY_ID[POWER_UP_IDS.FREEZE],
-      68,
-      68,
-      (g, cx, cy, c) => {
-        const drawCrystal = () => {
-          g.beginPath();
-          for (let i = 0; i < 12; i += 1) {
-            const a = (i * Math.PI) / 6;
-            const r = i % 2 === 0 ? 27 : 15;
-            const px = cx + Math.cos(a) * r;
-            const py = cy + Math.sin(a) * r;
-            if (i === 0) g.moveTo(px, py);
-            else g.lineTo(px, py);
-          }
-          g.closePath();
-        };
-        if (c.isOutline) {
-          g.lineStyle(9, 0xffffff, 0.35);
-          drawCrystal();
-          g.strokePath();
-          g.lineStyle(4, 0xffffff, 0.95);
-          drawCrystal();
-          g.strokePath();
-          return;
-        }
-        g.fillStyle(c.bodyFill, 1);
-        drawCrystal();
-        g.fillPath();
-        g.lineStyle(2, c.glowColor, 0.95);
-        drawCrystal();
-        g.strokePath();
-        g.fillStyle(c.glowColor, 0.28);
-        g.fillCircle(cx, cy, 13);
-      }
-    );
-
-    // 6. Bonus Aircraft — Futuristic golden-accented diamond cruiser
-    this.buildAircraftTexturePair(
-      POWER_UP_TYPES_BY_ID[POWER_UP_IDS.BONUS],
-      70,
-      66,
-      (g, cx, cy, c) => {
-        const drawDiamond = () => {
-          g.beginPath();
-          g.moveTo(cx + 28, cy);
-          g.lineTo(cx + 2, cy - 26);
-          g.lineTo(cx - 24, cy - 11);
-          g.lineTo(cx - 18, cy);
-          g.lineTo(cx - 24, cy + 11);
-          g.lineTo(cx + 2, cy + 26);
-          g.closePath();
-        };
-        if (c.isOutline) {
-          g.lineStyle(9, 0xffffff, 0.35);
-          drawDiamond();
-          g.strokePath();
-          g.lineStyle(4, 0xffffff, 0.95);
-          drawDiamond();
-          g.strokePath();
-          return;
-        }
-        g.fillStyle(c.bodyFill, 1);
-        drawDiamond();
-        g.fillPath();
-        g.lineStyle(2.2, c.glowColor, 0.95);
-        drawDiamond();
-        g.strokePath();
-        g.fillStyle(c.glowColor, 0.28);
-        g.fillCircle(cx, cy, 14);
-      }
-    );
+    ensurePowerUpAircraftTextures(this.scene);
   }
 
   pickPathType() {
@@ -423,7 +200,7 @@ export class PowerUpSpawner {
     );
   }
 
-  update(deltaMs) {
+  update(deltaMs, turretPos, restrictedRadius = 180, effects = null) {
     const deltaSec = deltaMs / 1000;
 
     if (this.isSpawningEnabled) {
@@ -446,7 +223,7 @@ export class PowerUpSpawner {
         continue;
       }
 
-      aircraft.updateFlight(deltaSec);
+      aircraft.updateFlight(deltaSec, deltaMs, turretPos, restrictedRadius, effects);
 
       if (
         !aircraft.hasEnteredViewport &&

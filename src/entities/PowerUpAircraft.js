@@ -1,26 +1,27 @@
 import Phaser from 'phaser';
 import { POWER_UP_SPAWN_CONFIG } from '../config/PowerUpConfig.js';
+import {
+  computeAvoidanceSteering,
+  enforceRestrictedZoneBoundary,
+} from '../utils/RestrictedZoneAvoidance.js';
 
 /**
- * Pooled non-attacking special RGB power-up aircraft.
- * Uses a paired pre-generated white silhouette glow sprite smoothly tinted
- * across the rainbow HSV spectrum every frame, while the main aircraft sprite
- * preserves each power's consistent identification symbol & colour.
+ * Pooled non-attacking futuristic RGB power-up aircraft.
+ * Phase 5:
+ * - Smooth predictive avoidance of the central aircraft restricted zone.
+ * - Hard non-penetration guard using full collision shape + safety margin.
+ * - Smooth HSV rainbow neon outline & subtle rainbow exhaust trail.
  */
 export class PowerUpAircraft extends Phaser.Physics.Arcade.Image {
-  /**
-   * @param {Phaser.Scene} scene
-   * @param {number} x
-   * @param {number} y
-   * @param {string} textureKey
-   */
   constructor(scene, x, y, textureKey) {
     super(scene, x, y, textureKey);
 
     this.typeConfig = null;
     this.pathType = 'straight';
     this.speed = 50;
+    this.hitboxRadius = 21;
     this.elapsedSec = 0;
+    this.exhaustTimerMs = 0;
     this.hasEnteredViewport = false;
     this.isDestroyed = false;
 
@@ -28,24 +29,26 @@ export class PowerUpAircraft extends Phaser.Physics.Arcade.Image {
     this.baseDirY = 0;
     this.perpDirX = 0;
     this.perpDirY = 1;
+    this.dirX = 1;
+    this.dirY = 0;
+    this.avoidSide = 0;
+
     this.curveAmplitude = 0;
     this.curveFrequency = 0;
     this.curvePhase = 0;
 
     this.hue = Math.random();
+    this.currentTint = 0xffffff;
 
-    // Paired RGB outline glow sprite synced to this aircraft (reused from pool).
     this.outlineSprite = scene.add.image(x, y, textureKey);
     this.outlineSprite.setDepth(13);
     this.outlineSprite.setBlendMode(Phaser.BlendModes.ADD);
     this.outlineSprite.setVisible(false);
     this.outlineSprite.setActive(false);
 
-    // Subtle upright symbol badge hovering at the aircraft center so the icon
-    // stays instantly legible at any rotation angle.
     this.symbolText = scene.add.text(x, y, '', {
       fontFamily: 'system-ui, -apple-system, sans-serif',
-      fontSize: '13px',
+      fontSize: '14px',
       fontStyle: 'bold',
       color: '#ffffff',
       stroke: '#020617',
@@ -56,25 +59,30 @@ export class PowerUpAircraft extends Phaser.Physics.Arcade.Image {
     this.symbolText.setVisible(false);
   }
 
-  /**
-   * Launches the power-up aircraft along its smooth non-aggressive path.
-   */
   spawn(config) {
     this.typeConfig = config.typeConfig;
     this.pathType = config.pathType;
     this.speed = config.speed;
+    this.hitboxRadius = this.typeConfig.hitboxRadius ?? 21;
+
     this.baseDirX = config.dirX;
     this.baseDirY = config.dirY;
     this.perpDirX = -config.dirY;
     this.perpDirY = config.dirX;
+    this.dirX = config.dirX;
+    this.dirY = config.dirY;
+    this.avoidSide = 0;
+
     this.curveAmplitude = config.curveAmplitude ?? 0;
     this.curveFrequency = config.curveFrequency ?? 0;
     this.curvePhase = config.curvePhase ?? 0;
     this.elapsedSec = 0;
+    this.exhaustTimerMs = 0;
     this.hasEnteredViewport = false;
     this.isDestroyed = false;
 
     this.setTexture(this.typeConfig.textureKey);
+    this.setScale(1, 1);
     this.enableBody(true, config.x, config.y, true, true);
     this.setDepth(14);
 
@@ -82,82 +90,128 @@ export class PowerUpAircraft extends Phaser.Physics.Arcade.Image {
     this.outlineSprite.setPosition(config.x, config.y);
     this.outlineSprite.setActive(true);
     this.outlineSprite.setVisible(true);
-    this.outlineSprite.setAlpha(0.88);
+    this.outlineSprite.setAlpha(0.9);
 
     this.symbolText.setText(this.typeConfig.iconText);
     this.symbolText.setColor(this.typeConfig.symbolColor);
     this.symbolText.setPosition(config.x, config.y);
     this.symbolText.setVisible(true);
 
-    const hitboxRadius = this.typeConfig.hitboxRadius ?? 21;
     if (this.body) {
       this.body.setAllowGravity(false);
       this.body.setCircle(
-        hitboxRadius,
-        (this.width - hitboxRadius * 2) / 2,
-        (this.height - hitboxRadius * 2) / 2
+        this.hitboxRadius,
+        (this.width - this.hitboxRadius * 2) / 2,
+        (this.height - this.hitboxRadius * 2) / 2
       );
+      this.body.setVelocity(this.dirX * this.speed, this.dirY * this.speed);
     }
 
-    this.applyVelocity(0);
+    const angle = Math.atan2(this.dirY, this.dirX);
+    this.setRotation(angle);
+    this.outlineSprite.setRotation(angle);
     this.syncVisuals(0);
   }
 
   /**
-   * Updates smooth movement (unaffected by Time Slow) and RGB rainbow outline cycling.
-   * @param {number} deltaSec
+   * Updates smooth movement (unaffected by Time Slow), restricted-zone avoidance,
+   * rainbow RGB outline animation, and subtle rainbow engine trails.
    */
-  updateFlight(deltaSec) {
+  updateFlight(deltaSec, deltaMs, turretPos, restrictedRadius = 180, effects = null) {
     if (!this.active || this.isDestroyed) {
       return;
     }
 
     this.elapsedSec += deltaSec;
-    this.applyVelocity(this.elapsedSec);
-    this.syncVisuals(deltaSec);
-  }
 
-  applyVelocity(t) {
-    let vx = this.baseDirX * this.speed;
-    let vy = this.baseDirY * this.speed;
-
+    let desX = this.baseDirX;
+    let desY = this.baseDirY;
     if (this.pathType === 'curved' && this.curveAmplitude > 0) {
-      const lateralSpeed =
-        this.curveAmplitude *
-        this.curveFrequency *
-        Math.cos(this.curveFrequency * t + this.curvePhase);
-      vx += this.perpDirX * lateralSpeed;
-      vy += this.perpDirY * lateralSpeed;
+      const lateralRatio =
+        (this.curveAmplitude *
+          this.curveFrequency *
+          Math.cos(this.curveFrequency * this.elapsedSec + this.curvePhase)) /
+        Math.max(30, this.speed);
+      desX += this.perpDirX * lateralRatio;
+      desY += this.perpDirY * lateralRatio;
+    }
+
+    const steer = computeAvoidanceSteering({
+      x: this.x,
+      y: this.y,
+      dirX: this.dirX,
+      dirY: this.dirY,
+      baseDirX: this.baseDirX,
+      baseDirY: this.baseDirY,
+      desiredDirX: desX,
+      desiredDirY: desY,
+      avoidSide: this.avoidSide,
+      hitboxRadius: this.hitboxRadius,
+      speed: this.speed,
+      deltaSec,
+      centerX: turretPos.x,
+      centerY: turretPos.y,
+      restrictedRadius,
+    });
+
+    this.dirX = steer.dirX;
+    this.dirY = steer.dirY;
+    this.avoidSide = steer.avoidSide;
+
+    const guard = enforceRestrictedZoneBoundary(
+      this.x,
+      this.y,
+      this.hitboxRadius,
+      turretPos.x,
+      turretPos.y,
+      restrictedRadius
+    );
+    if (guard.clamped) {
+      this.setPosition(guard.x, guard.y);
+      const vn = this.dirX * guard.normalX + this.dirY * guard.normalY;
+      if (vn < 0) {
+        const tx = this.dirX - guard.normalX * vn;
+        const ty = this.dirY - guard.normalY * vn;
+        const tLen = Math.hypot(tx, ty) || 1;
+        this.dirX = tx / tLen;
+        this.dirY = ty / tLen;
+      }
     }
 
     if (this.body) {
-      this.body.setVelocity(vx, vy);
+      this.body.setVelocity(this.dirX * this.speed, this.dirY * this.speed);
     }
 
-    const angle = Math.atan2(vy, vx);
+    const angle = Math.atan2(this.dirY, this.dirX);
     this.setRotation(angle);
     this.outlineSprite.setRotation(angle);
+
+    this.syncVisuals(deltaSec);
+
+    if (effects) {
+      this.exhaustTimerMs -= deltaMs;
+      if (this.exhaustTimerMs <= 0) {
+        const tx = this.x - this.dirX * 24;
+        const ty = this.y - this.dirY * 24;
+        effects.emitExhaust(tx, ty, this.currentTint, 1);
+        this.exhaustTimerMs = 115;
+      }
+    }
   }
 
   syncVisuals(deltaSec) {
     this.outlineSprite.setPosition(this.x, this.y);
     this.symbolText.setPosition(this.x, this.y);
 
-    // Smooth rainbow RGB outline transition (red -> orange -> yellow -> green -> cyan -> blue -> purple).
     this.hue = (this.hue + POWER_UP_SPAWN_CONFIG.rgbCycleSpeed * deltaSec) % 1;
     const rgb = Phaser.Display.Color.HSVToRGB(this.hue, 0.92, 1);
-    const tint = Phaser.Display.Color.GetColor(rgb.r, rgb.g, rgb.b);
-    this.outlineSprite.setTint(tint);
+    this.currentTint = Phaser.Display.Color.GetColor(rgb.r, rgb.g, rgb.b);
+    this.outlineSprite.setTint(this.currentTint);
 
-    // Gentle neon pulse (never rapid flashing).
-    const pulse = 1 + 0.045 * Math.sin(this.elapsedSec * 4.5);
+    const pulse = 1 + 0.04 * Math.sin(this.elapsedSec * 4.5);
     this.outlineSprite.setScale(pulse);
   }
 
-  /**
-   * Marks destroyed exactly once to prevent duplicate power activations.
-   * @returns {boolean}
-   */
   markDestroyed() {
     if (this.isDestroyed || !this.active) {
       return false;

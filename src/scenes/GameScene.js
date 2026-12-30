@@ -2,10 +2,12 @@ import Phaser from 'phaser';
 import { BOMB_CONFIGS, BOMB_TYPES } from '../config/BombConfig.js';
 import { POWER_UP_IDS } from '../config/PowerUpConfig.js';
 import { SCORE_CONFIG } from '../config/ScoreConfig.js';
+import { VISUAL_CONFIG } from '../config/VisualConfig.js';
 import {
   GAME_CONFIG,
   getCenterPosition,
   getDamageBoundary,
+  getRestrictedZoneRadius,
   getViewportBounds,
 } from '../config/gameConfig.js';
 import { Turret } from '../entities/Turret.js';
@@ -19,21 +21,20 @@ import { InputSystem } from '../systems/InputSystem.js';
 import { PowerUpSpawner } from '../systems/PowerUpSpawner.js';
 import { PowerUpSystem } from '../systems/PowerUpSystem.js';
 import { ScoreSystem } from '../systems/ScoreSystem.js';
+import { SpaceBackground } from '../systems/SpaceBackground.js';
 import { StatusEffectSystem } from '../systems/StatusEffectSystem.js';
 import { GameOverUI } from '../ui/GameOverUI.js';
 import { HUD } from '../ui/HUD.js';
 import { PowerUpHUD } from '../ui/PowerUpHUD.js';
+import { EffectsManager } from '../utils/EffectsManager.js';
 import { isPointInsideBounds, randomInt } from '../utils/MathUtils.js';
 
-const SPARK_TEXTURE_KEY = 'explosion_spark';
-
 /**
- * Primary gameplay scene integrating Phases 1–4:
- * - Five normal enemy aircraft types with progressive difficulty (Easy -> Extreme)
- * - Six rare non-attacking RGB power-up aircraft granting immediate or timed powers
- * - Specialized enemy bombs, shield interception, and bullet-to-bomb interception priority
- * - Scoring, doubled score popups, persistent localStorage high score & mute toggle
- * - Procedural Web Audio arcade sound effects, HUD, Power-Up HUD, Game Over / Restart
+ * Primary gameplay scene integrating Phases 1–5:
+ * - Animated 7-layer deep-space parallax battlefield
+ * - Holographic boundary, dual radar circles, and aircraft restricted zone (180 px)
+ * - Realistic metallic enemy fighters, futuristic RGB support craft, recoil turret
+ * - Full pooled bullets/bombs/enemies/power-ups, VFX debris/smoke/sparks, audio & HUD
  */
 export class GameScene extends Phaser.Scene {
   constructor() {
@@ -42,9 +43,15 @@ export class GameScene extends Phaser.Scene {
     this.damageBounds = getDamageBoundary();
     this.viewportBounds = getViewportBounds();
     this.centerPos = getCenterPosition();
+    this.restrictedRadius = getRestrictedZoneRadius();
 
     this.isGameOver = false;
 
+    this.spaceBackground = null;
+    this.battlefieldGraphics = null;
+    this.radarAnimGraphics = null;
+    this.debugZoneGraphics = null;
+    this.effects = null;
     this.turret = null;
     this.inputSystem = null;
     this.bulletSystem = null;
@@ -60,18 +67,22 @@ export class GameScene extends Phaser.Scene {
     this.hud = null;
     this.powerUpHUD = null;
     this.gameOverUI = null;
-    this.explosionEmitter = null;
     this.timeSlowOverlay = null;
+    this.radarSpinSec = 0;
     this.floatingTexts = new Set();
   }
 
   create() {
     this.isGameOver = false;
-    this.cameras.main.setBackgroundColor(GAME_CONFIG.backgroundColor);
+    this.cameras.main.setBackgroundColor('#02040a');
 
+    // 1. Multi-layer animated deep-space parallax background (strictly decorative)
+    this.spaceBackground = new SpaceBackground(this);
+
+    // 2. Holographic tactical boundary, dual radar circles, & restricted-zone visual ring
     this.drawBattlefield();
     this.createTimeSlowOverlay();
-    this.createExplosionTexture();
+    this.effects = new EffectsManager(this);
 
     this.audioSystem = new AudioSystem();
     this.statusEffects = new StatusEffectSystem(GAME_CONFIG.turret.barrelCount);
@@ -182,33 +193,28 @@ export class GameScene extends Phaser.Scene {
     this.audioSystem.playBombNeutralize();
   }
 
+  /**
+   * Draws holographic translucent battlefield boundary, subtle space grid,
+   * the two existing radar circles (120px & 240px), and the restricted-zone ring (180px).
+   */
   drawBattlefield() {
-    const { width, height, battlefield } = GAME_CONFIG;
-    const { colors, gridMinorSize, gridMajorSize } = battlefield;
+    const { battlefield } = GAME_CONFIG;
+    const { colors, gridMinorSize, gridMajorSize, innerCircleRadius, outerCircleRadius } = battlefield;
     const b = this.damageBounds;
+    const cx = this.centerPos.x;
+    const cy = this.centerPos.y;
+    const rZone = this.restrictedRadius;
 
     const g = this.add.graphics();
-    g.setDepth(0);
+    g.setDepth(1);
+    this.battlefieldGraphics = g;
 
-    g.fillStyle(colors.outerZone, 1);
-    g.fillRect(0, 0, width, height);
-
-    g.lineStyle(1, colors.outerGrid, 0.55);
-    g.beginPath();
-    for (let x = 0; x <= width; x += gridMinorSize) {
-      g.moveTo(x, 0);
-      g.lineTo(x, height);
-    }
-    for (let y = 0; y <= height; y += gridMinorSize) {
-      g.moveTo(0, y);
-      g.lineTo(width, y);
-    }
-    g.strokePath();
-
-    g.fillStyle(colors.innerZone, 1);
+    // Very subtle translucent tactical tint inside damage boundary so space shines through
+    g.fillStyle(0x06101f, 0.24);
     g.fillRect(b.x, b.y, b.width, b.height);
 
-    g.lineStyle(1, colors.minorGrid, 0.85);
+    // Subtle holographic minor grid lines
+    g.lineStyle(1, colors.minorGrid, 0.24);
     g.beginPath();
     for (
       let x = Math.ceil(b.x / gridMinorSize) * gridMinorSize;
@@ -228,7 +234,8 @@ export class GameScene extends Phaser.Scene {
     }
     g.strokePath();
 
-    g.lineStyle(1.5, colors.majorGrid, 0.9);
+    // Major grid lines
+    g.lineStyle(1.2, colors.majorGrid, 0.34);
     g.beginPath();
     for (
       let x = Math.ceil(b.x / gridMajorSize) * gridMajorSize;
@@ -248,13 +255,8 @@ export class GameScene extends Phaser.Scene {
     }
     g.strokePath();
 
-    const cx = this.centerPos.x;
-    const cy = this.centerPos.y;
-    g.lineStyle(1, colors.centerReticle, 0.35);
-    g.strokeCircle(cx, cy, 120);
-    g.strokeCircle(cx, cy, 240);
-
-    g.lineStyle(1, colors.centerReticle, 0.25);
+    // Crosshair sightlines aligned to central pivot
+    g.lineStyle(1, colors.centerReticle, 0.16);
     g.beginPath();
     g.moveTo(b.x, cy);
     g.lineTo(b.x + b.width, cy);
@@ -262,13 +264,52 @@ export class GameScene extends Phaser.Scene {
     g.lineTo(cx, b.y + b.height);
     g.strokePath();
 
-    g.lineStyle(6, colors.boundaryGlow, 0.16);
+    // Subtle translucent tint denoting the restricted no-fly zone
+    g.fillStyle(0x0ea5e9, 0.045);
+    g.fillCircle(cx, cy, rZone);
+
+    // Existing inner & outer holographic radar circles (120 px and 240 px)
+    g.lineStyle(4, colors.centerReticle, 0.08);
+    g.strokeCircle(cx, cy, innerCircleRadius);
+    g.strokeCircle(cx, cy, outerCircleRadius);
+
+    g.lineStyle(1.4, colors.centerReticle, 0.44);
+    g.strokeCircle(cx, cy, innerCircleRadius);
+    g.lineStyle(1.2, colors.centerReticle, 0.36);
+    g.strokeCircle(cx, cy, outerCircleRadius);
+
+    // Futuristic radar tick marks along inner & outer circles
+    g.lineStyle(1.2, 0x7dd3fc, 0.4);
+    for (let deg = 0; deg < 360; deg += 30) {
+      const a = (deg * Math.PI) / 180;
+      g.beginPath();
+      g.moveTo(cx + Math.cos(a) * (innerCircleRadius - 4), cy + Math.sin(a) * (innerCircleRadius - 4));
+      g.lineTo(cx + Math.cos(a) * (innerCircleRadius + 4), cy + Math.sin(a) * (innerCircleRadius + 4));
+      g.moveTo(cx + Math.cos(a) * (outerCircleRadius - 5), cy + Math.sin(a) * (outerCircleRadius - 5));
+      g.lineTo(cx + Math.cos(a) * (outerCircleRadius + 5), cy + Math.sin(a) * (outerCircleRadius + 5));
+      g.strokePath();
+    }
+
+    // Subtle dashed holographic boundary mark at restrictedRadius (180 px)
+    const dashCount = 36;
+    const step = (Math.PI * 2) / dashCount;
+    g.lineStyle(1.3, 0x38bdf8, 0.48);
+    for (let i = 0; i < dashCount; i += 1) {
+      const a0 = i * step;
+      const a1 = a0 + step * 0.46;
+      g.beginPath();
+      g.arc(cx, cy, rZone, a0, a1);
+      g.strokePath();
+    }
+
+    // Outer holographic bullet damage boundary border
+    g.lineStyle(7, colors.boundaryGlow, 0.14);
+    g.strokeRect(b.x, b.y, b.width, b.height);
+    g.lineStyle(2.2, colors.boundaryStroke, 0.9);
     g.strokeRect(b.x, b.y, b.width, b.height);
 
-    g.lineStyle(2.5, colors.boundaryStroke, 0.92);
-    g.strokeRect(b.x, b.y, b.width, b.height);
-
-    const bracketLen = 28;
+    // High-visibility amber corner brackets
+    const bracketLen = 30;
     g.lineStyle(4, colors.cornerBracket, 0.95);
     g.beginPath();
     g.moveTo(b.x, b.y + bracketLen);
@@ -287,11 +328,40 @@ export class GameScene extends Phaser.Scene {
     g.lineTo(b.x, b.y + b.height);
     g.lineTo(b.x, b.y + b.height - bracketLen);
     g.strokePath();
+
+    // Animated rotating holographic radar sweep arc (purely decorative)
+    this.radarAnimGraphics = this.add.graphics();
+    this.radarAnimGraphics.setDepth(2);
+
+    // Development-only restricted zone collision debugger (disabled in production)
+    if (VISUAL_CONFIG.restrictedZone.debugVisualization) {
+      this.debugZoneGraphics = this.add.graphics();
+      this.debugZoneGraphics.setDepth(80);
+      this.debugZoneGraphics.lineStyle(2, 0xef4444, 0.85);
+      this.debugZoneGraphics.strokeCircle(cx, cy, rZone);
+    }
   }
 
-  /**
-   * Subtle icy battlefield frost overlay shown only during Time Slow.
-   */
+  updateRadarSweep(deltaMs) {
+    if (!this.radarAnimGraphics) return;
+    this.radarSpinSec += deltaMs / 1000;
+
+    const g = this.radarAnimGraphics;
+    const cx = this.centerPos.x;
+    const cy = this.centerPos.y;
+    const r = this.restrictedRadius;
+
+    g.clear();
+    const spin = this.radarSpinSec * 0.45;
+    g.lineStyle(2, 0x7dd3fc, 0.25);
+    for (let i = 0; i < 2; i += 1) {
+      const a0 = spin + i * Math.PI;
+      g.beginPath();
+      g.arc(cx, cy, r + 2, a0, a0 + 0.38);
+      g.strokePath();
+    }
+  }
+
   createTimeSlowOverlay() {
     const b = this.damageBounds;
     this.timeSlowOverlay = this.add.rectangle(
@@ -304,29 +374,6 @@ export class GameScene extends Phaser.Scene {
     );
     this.timeSlowOverlay.setDepth(4);
     this.timeSlowOverlay.setAlpha(0);
-  }
-
-  createExplosionTexture() {
-    if (!this.textures.exists(SPARK_TEXTURE_KEY)) {
-      const g = this.make.graphics({ x: 0, y: 0, add: false });
-      g.fillStyle(0xffffff, 1);
-      g.fillCircle(6, 6, 5);
-      g.generateTexture(SPARK_TEXTURE_KEY, 12, 12);
-      g.destroy();
-    }
-
-    const expCfg = GAME_CONFIG.explosions;
-    this.explosionEmitter = this.add.particles(0, 0, SPARK_TEXTURE_KEY, {
-      speed: { min: expCfg.particleMinSpeed, max: expCfg.particleMaxSpeed },
-      angle: { min: 0, max: 360 },
-      scale: { start: 1.0, end: 0.1 },
-      alpha: { start: 1, end: 0 },
-      lifespan: expCfg.particleLifespanMs,
-      tint: expCfg.colors,
-      blendMode: Phaser.BlendModes.ADD,
-      emitting: false,
-    });
-    this.explosionEmitter.setDepth(30);
   }
 
   handleFireVolley() {
@@ -353,6 +400,15 @@ export class GameScene extends Phaser.Scene {
     if (result.fired) {
       this.turret.triggerMuzzleFlash(result.firedIndices);
       this.audioSystem.playFire(isDisrupted);
+
+      // Subtle directional muzzle sparks only on active barrels that fired
+      const sparkColor = isDisrupted ? 0xc084fc : 0xfef08a;
+      for (const idx of result.firedIndices) {
+        const tip = barrelTips[idx];
+        if (tip) {
+          this.effects.spawnMuzzleSparks(tip.x, tip.y, sparkColor);
+        }
+      }
     }
   }
 
@@ -402,18 +458,11 @@ export class GameScene extends Phaser.Scene {
 
     const bx = bomb.x;
     const by = bomb.y;
-    const neutralCfg = GAME_CONFIG.explosions.bombNeutralize;
-    const ringColor = bomb.bombConfig?.colors?.body ?? neutralCfg.ringColor;
+    const ringColor = bomb.bombConfig?.colors?.body ?? 0x38bdf8;
 
     bullet.deactivate();
     if (bomb.neutralize()) {
-      this.spawnExplosion(bx, by, {
-        particleCount: neutralCfg.particleCount,
-        shockwaveStartRadius: neutralCfg.shockwaveStartRadius,
-        shockwaveEndRadius: neutralCfg.shockwaveEndRadius,
-        shockwaveDurationMs: neutralCfg.shockwaveDurationMs,
-        ringColor,
-      });
+      this.effects.spawnBombExplosion(bx, by, ringColor, false);
       this.events.emit('bombNeutralized', { x: bx, y: by, color: ringColor });
     }
   }
@@ -433,18 +482,16 @@ export class GameScene extends Phaser.Scene {
     const hitX = enemy.x;
     const hitY = enemy.y;
     const enemyTypeId = enemy.typeConfig?.id;
+    const isHeavy = enemyTypeId === 'heavy_destroyer';
+    const accentColor = enemy.typeConfig?.colors?.hull ?? 0xf97316;
     bullet.deactivate();
 
     if (enemy.markDestroyed()) {
-      this.spawnExplosion(hitX, hitY);
+      this.effects.spawnAircraftExplosion(hitX, hitY, isHeavy, accentColor);
       this.events.emit('enemyDestroyed', { enemyTypeId, x: hitX, y: hitY });
     }
   }
 
-  /**
-   * Handles player bullet destruction of a special RGB power-up aircraft.
-   * Grants NO destruction points; immediately activates the associated power once.
-   */
   handleBulletPowerUpOverlap(bullet, powerUpAircraft) {
     if (
       this.isGameOver ||
@@ -471,30 +518,11 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
-    // Special RGB multi-ring destruction burst
-    this.spawnExplosion(hitX, hitY, {
-      particleCount: 22,
-      shockwaveStartRadius: 8,
-      shockwaveEndRadius: 56,
-      shockwaveDurationMs: 340,
-      ringColor: cfg.symbolColorHex,
-    });
-    this.spawnExplosion(hitX, hitY, {
-      particleCount: 10,
-      shockwaveStartRadius: 12,
-      shockwaveEndRadius: 72,
-      shockwaveDurationMs: 420,
-      ringColor: 0xffffff,
-    });
-
+    this.effects.spawnPowerUpExplosion(hitX, hitY, cfg.symbolColorHex);
     this.audioSystem.playPowerUpDestroy();
     this.activatePowerUp(cfg);
   }
 
-  /**
-   * Applies an instant or timed player power-up safely.
-   * @param {import('../config/PowerUpConfig.js').POWER_UP_TYPES[number]} cfg
-   */
   activatePowerUp(cfg) {
     if (this.isGameOver || !cfg) {
       return;
@@ -532,7 +560,6 @@ export class GameScene extends Phaser.Scene {
         continue;
       }
 
-      // Shield intercepts and neutralizes incoming bombs WITHOUT awarding points or applying effects.
       if (shieldActive) {
         const distToCenter = Math.hypot(bomb.x - this.centerPos.x, bomb.y - this.centerPos.y);
         if (distToCenter <= shieldRadius + bomb.radius) {
@@ -541,13 +568,7 @@ export class GameScene extends Phaser.Scene {
           if (bomb.neutralize()) {
             this.turret.triggerShieldImpact();
             this.audioSystem.playShieldImpact();
-            this.spawnExplosion(hitX, hitY, {
-              particleCount: 8,
-              shockwaveStartRadius: 4,
-              shockwaveEndRadius: 24,
-              shockwaveDurationMs: 180,
-              ringColor: 0x22d3ee,
-            });
+            this.effects.spawnBombExplosion(hitX, hitY, 0x22d3ee, false);
           }
           continue;
         }
@@ -561,13 +582,7 @@ export class GameScene extends Phaser.Scene {
           if (bomb.consume()) {
             this.statusEffects.blockBarrel(hitBarrelIndex, bomb.effectDurationMs);
             this.audioSystem.playBarrelJam();
-            this.spawnExplosion(hitX, hitY, {
-              particleCount: 10,
-              shockwaveStartRadius: 5,
-              shockwaveEndRadius: 26,
-              shockwaveDurationMs: 200,
-              ringColor: BOMB_CONFIGS[BOMB_TYPES.BARREL_JAM].colors.body,
-            });
+            this.effects.spawnBombExplosion(hitX, hitY, BOMB_CONFIGS[BOMB_TYPES.BARREL_JAM].colors.body, false);
           }
           continue;
         }
@@ -576,13 +591,7 @@ export class GameScene extends Phaser.Scene {
           const hitX = bomb.x;
           const hitY = bomb.y;
           if (bomb.consume()) {
-            this.spawnExplosion(hitX, hitY, {
-              particleCount: 6,
-              shockwaveStartRadius: 4,
-              shockwaveEndRadius: 18,
-              shockwaveDurationMs: 160,
-              ringColor: 0x94a3b8,
-            });
+            this.effects.spawnBombExplosion(hitX, hitY, 0x94a3b8, false);
           }
         }
         continue;
@@ -605,28 +614,15 @@ export class GameScene extends Phaser.Scene {
       if (bomb.bombType === BOMB_TYPES.ROTATION_DISABLE) {
         this.statusEffects.disableRotation(bomb.effectDurationMs);
         this.audioSystem.playRotationDisable();
-        this.spawnExplosion(hitX, hitY, {
-          particleCount: 12,
-          shockwaveStartRadius: 6,
-          shockwaveEndRadius: 34,
-          shockwaveDurationMs: 240,
-          ringColor: BOMB_CONFIGS[BOMB_TYPES.ROTATION_DISABLE].colors.body,
-        });
+        this.effects.spawnBombExplosion(hitX, hitY, BOMB_CONFIGS[BOMB_TYPES.ROTATION_DISABLE].colors.body, false);
       } else if (bomb.bombType === BOMB_TYPES.BULLET_DISRUPTION) {
         this.statusEffects.enableBulletDisruption(bomb.effectDurationMs);
         this.audioSystem.playBulletDisruption();
-        this.spawnExplosion(hitX, hitY, {
-          particleCount: 12,
-          shockwaveStartRadius: 6,
-          shockwaveEndRadius: 34,
-          shockwaveDurationMs: 240,
-          ringColor: BOMB_CONFIGS[BOMB_TYPES.BULLET_DISRUPTION].colors.body,
-        });
+        this.effects.spawnBombExplosion(hitX, hitY, BOMB_CONFIGS[BOMB_TYPES.BULLET_DISRUPTION].colors.body, false);
       } else if (bomb.bombType === BOMB_TYPES.HEALTH_DAMAGE) {
-        const heavyCfg = GAME_CONFIG.explosions.heavyBombImpact;
         this.turret.triggerDamageFlash();
         this.healthSystem.applyDamage(bomb.damage);
-        this.spawnExplosion(hitX, hitY, heavyCfg);
+        this.effects.spawnBombExplosion(hitX, hitY, 0xef4444, true);
 
         if (this.healthSystem.isDead()) {
           this.handleGameOver();
@@ -649,7 +645,7 @@ export class GameScene extends Phaser.Scene {
     this.bombSystem.setEnabled(false);
 
     this.turret.setDestroyed(true);
-    this.spawnExplosion(this.centerPos.x, this.centerPos.y, GAME_CONFIG.explosions.turretDestroyed);
+    this.effects.spawnTurretDestruction(this.centerPos.x, this.centerPos.y);
     this.audioSystem.playGameOver();
 
     this.bulletSystem.clearAll();
@@ -679,6 +675,7 @@ export class GameScene extends Phaser.Scene {
     this.isGameOver = false;
     this.gameOverUI.hide();
     this.clearFloatingScores();
+    this.effects.clearTransient();
 
     this.statusEffects.reset();
     this.powerUpSystem.reset();
@@ -748,44 +745,20 @@ export class GameScene extends Phaser.Scene {
     this.floatingTexts.clear();
   }
 
-  spawnExplosion(x, y, options = {}) {
-    const expCfg = GAME_CONFIG.explosions;
-    const particleCount = options.particleCount ?? expCfg.particleCount;
-    const startR = options.shockwaveStartRadius ?? expCfg.shockwaveStartRadius;
-    const endR = options.shockwaveEndRadius ?? expCfg.shockwaveEndRadius;
-    const duration = options.shockwaveDurationMs ?? expCfg.shockwaveDurationMs;
-    const ringColor = options.ringColor ?? 0xfbbf24;
-
-    if (this.explosionEmitter) {
-      this.explosionEmitter.explode(particleCount, x, y);
-    }
-
-    const ring = this.add.circle(x, y, startR);
-    ring.setStrokeStyle(3, ringColor, 0.95);
-    ring.setFillStyle(ringColor, 0.25);
-    ring.setDepth(29);
-
-    this.tweens.add({
-      targets: ring,
-      scale: endR / startR,
-      alpha: 0,
-      duration,
-      ease: 'Cubic.easeOut',
-      onComplete: () => {
-        ring.destroy();
-      },
-    });
-  }
-
   update(_time, delta) {
+    const safeDeltaMs = Math.min(delta, 50);
+    const deltaSec = safeDeltaMs / 1000;
+
+    // Keep space parallax & radar sweep alive even on Game Over screen.
+    if (this.spaceBackground) {
+      this.spaceBackground.update(safeDeltaMs);
+    }
+    this.updateRadarSweep(safeDeltaMs);
+
     if (this.isGameOver) {
       return;
     }
 
-    const safeDeltaMs = Math.min(delta, 50);
-    const deltaSec = safeDeltaMs / 1000;
-
-    // 1. Advance active survival timer, difficulty stage, status effects, and power-ups.
     const diffUpdate = this.difficultySystem.update(safeDeltaMs);
     if (diffUpdate.timeChanged) {
       this.hud.updateTime(this.difficultySystem.getFormattedTime());
@@ -798,6 +771,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     const enemySpeedMultiplier = this.powerUpSystem.getEnemySpeedMultiplier();
+    const healthRatio = this.healthSystem.getRatio();
 
     // Subtle icy tint fade during Time Slow.
     const targetFrostAlpha = this.powerUpSystem.isTimeSlowActive() ? 0.095 : 0;
@@ -810,28 +784,23 @@ export class GameScene extends Phaser.Scene {
       this.timeSlowOverlay.setAlpha(0);
     }
 
-    // 2. Rotate turret (ignored & unqueued while rotation-disabled).
+    // Rotate turret & update recoil, core glow, damage visuals, status & power-up overlays
     const rotationDeltaDeg = this.inputSystem.consumeRotationDeltaDeg(deltaSec);
     this.turret.rotateByDegrees(rotationDeltaDeg);
-    this.turret.update(safeDeltaMs, this.statusEffects, this.powerUpSystem);
+    this.turret.update(
+      safeDeltaMs,
+      this.statusEffects,
+      this.powerUpSystem,
+      healthRatio,
+      this.effects
+    );
 
-    // 3. Update bullets (player bullet speed unaffected by Time Slow) & damage boundary.
     this.bulletSystem.update(deltaSec);
-
-    // 4. Spawn/update normal enemies (movement slowed during Time Slow; attack/spawn timers un-slowed).
-    this.enemySpawner.update(safeDeltaMs, enemySpeedMultiplier);
-
-    // 5. Spawn/update independent RGB power-up aircraft (unaffected by Time Slow).
-    this.powerUpSpawner.update(safeDeltaMs);
-
-    // 6. Update enemy bombs (movement slowed during Time Slow).
+    this.enemySpawner.update(safeDeltaMs, enemySpeedMultiplier, this.restrictedRadius, this.effects);
+    this.powerUpSpawner.update(safeDeltaMs, this.centerPos, this.restrictedRadius, this.effects);
     this.bombSystem.update(safeDeltaMs, enemySpeedMultiplier);
 
-    // 7. Deterministic collision priority:
-    //    (a) Bullet vs Bomb interception
-    //    (b) Bullet vs Normal Enemy Aircraft
-    //    (c) Bullet vs Special RGB Power-Up Aircraft
-    //    (d) Bomb vs Shield / Bomb vs Turret
+    // Deterministic collision priority
     this.physics.overlap(
       this.bulletSystem.getGroup(),
       this.bombSystem.getGroup(),
@@ -839,7 +808,6 @@ export class GameScene extends Phaser.Scene {
       null,
       this
     );
-
     this.physics.overlap(
       this.bulletSystem.getGroup(),
       this.enemySpawner.getGroup(),
@@ -847,7 +815,6 @@ export class GameScene extends Phaser.Scene {
       null,
       this
     );
-
     this.physics.overlap(
       this.bulletSystem.getGroup(),
       this.powerUpSpawner.getGroup(),
@@ -858,7 +825,7 @@ export class GameScene extends Phaser.Scene {
 
     this.checkBombTurretCollisions();
 
-    // 8. Refresh dynamic HUD indicators.
+    this.hud.animateHealth(safeDeltaMs);
     this.hud.setDoubleScoreActive(this.powerUpSystem.isDoubleScoreActive());
     this.hud.updateStatusEffects(this.statusEffects);
     this.powerUpHUD.update(this.powerUpSystem);
@@ -873,57 +840,62 @@ export class GameScene extends Phaser.Scene {
       this.inputSystem.destroy();
       this.inputSystem = null;
     }
-
     if (this.audioSystem) {
       this.audioSystem.destroy();
       this.audioSystem = null;
     }
-
     if (this.bulletSystem) {
       this.bulletSystem.destroy();
       this.bulletSystem = null;
     }
-
     if (this.bombSystem) {
       this.bombSystem.destroy();
       this.bombSystem = null;
     }
-
     if (this.enemySpawner) {
       this.enemySpawner.destroy();
       this.enemySpawner = null;
     }
-
     if (this.powerUpSpawner) {
       this.powerUpSpawner.destroy();
       this.powerUpSpawner = null;
     }
-
     if (this.turret) {
       this.turret.destroy();
       this.turret = null;
     }
-
     if (this.hud) {
       this.hud.destroy();
       this.hud = null;
     }
-
     if (this.powerUpHUD) {
       this.powerUpHUD.destroy();
       this.powerUpHUD = null;
     }
-
     if (this.gameOverUI) {
       this.gameOverUI.destroy();
       this.gameOverUI = null;
     }
-
-    if (this.explosionEmitter) {
-      this.explosionEmitter.destroy();
-      this.explosionEmitter = null;
+    if (this.effects) {
+      this.effects.destroy();
+      this.effects = null;
     }
-
+    if (this.spaceBackground) {
+      this.spaceBackground.destroy();
+      this.spaceBackground = null;
+    }
+    if (this.battlefieldGraphics) {
+      this.battlefieldGraphics.destroy();
+      this.battlefieldGraphics = null;
+    }
+    if (this.radarAnimGraphics) {
+      this.radarAnimGraphics.destroy();
+      this.radarAnimGraphics = null;
+    }
+    if (this.debugZoneGraphics) {
+      this.debugZoneGraphics.destroy();
+      this.debugZoneGraphics = null;
+    }
     if (this.timeSlowOverlay) {
       this.timeSlowOverlay.destroy();
       this.timeSlowOverlay = null;
