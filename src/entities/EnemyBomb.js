@@ -24,6 +24,10 @@ export class EnemyBomb extends Phaser.Physics.Arcade.Image {
     this.radius = 9;
     this.ageMs = 0;
     this.maxLifetimeMs = 8000;
+    this.baseDirX = 1;
+    this.baseDirY = 0;
+    this.baseSpeed = 80;
+    this.currentSpeedMultiplier = 1;
     this.spinSpeedRadPerSec = 0;
     this.isNeutralized = false;
     this.isConsumed = false;
@@ -64,6 +68,11 @@ export class EnemyBomb extends Phaser.Physics.Arcade.Image {
     const dirY = dy / dist;
     const travelAngle = Math.atan2(dirY, dirX);
 
+    this.baseDirX = dirX;
+    this.baseDirY = dirY;
+    this.baseSpeed = config.speed;
+    this.currentSpeedMultiplier = 1;
+
     if (config.type === BOMB_TYPES.HEALTH_DAMAGE) {
       this.setRotation(travelAngle);
       this.spinSpeedRadPerSec = 0;
@@ -90,19 +99,36 @@ export class EnemyBomb extends Phaser.Physics.Arcade.Image {
   }
 
   /**
-   * Updates lifetime and subtle visual spin/pulse animation.
-   * Returns true if the bomb has expired and should be recycled.
+   * Updates speed multiplier (e.g. Time Slow = 0.5) without altering baseSpeed.
+   * @param {number} speedMultiplier
+   */
+  applySpeedMultiplier(speedMultiplier) {
+    this.currentSpeedMultiplier = speedMultiplier;
+    if (this.body) {
+      const effectiveSpeed = this.baseSpeed * speedMultiplier;
+      this.body.setVelocity(this.baseDirX * effectiveSpeed, this.baseDirY * effectiveSpeed);
+    }
+  }
+
+  /**
+   * Updates lifetime (scaled by speed multiplier so slowed bombs still reach target)
+   * and applies derived movement speed.
    * @param {number} deltaMs
+   * @param {number} [speedMultiplier=1]
    * @returns {boolean}
    */
-  updateBomb(deltaMs) {
+  updateBomb(deltaMs, speedMultiplier = 1) {
     if (!this.active || this.isNeutralized || this.isConsumed) {
       return false;
     }
 
-    this.ageMs += deltaMs;
+    if (speedMultiplier !== this.currentSpeedMultiplier) {
+      this.applySpeedMultiplier(speedMultiplier);
+    }
+
+    this.ageMs += deltaMs * speedMultiplier;
     if (this.spinSpeedRadPerSec !== 0) {
-      this.rotation += this.spinSpeedRadPerSec * (deltaMs / 1000);
+      this.rotation += this.spinSpeedRadPerSec * speedMultiplier * (deltaMs / 1000);
     }
 
     return this.ageMs >= this.maxLifetimeMs;

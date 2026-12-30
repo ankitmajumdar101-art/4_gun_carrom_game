@@ -219,9 +219,10 @@ export class BombSystem {
    * @param {number} y
    * @param {number} targetX
    * @param {number} targetY
+   * @param {number} [speedMultiplier=1]
    * @returns {EnemyBomb | null}
    */
-  spawnBomb(bombType, x, y, targetX, targetY) {
+  spawnBomb(bombType, x, y, targetX, targetY, speedMultiplier = 1) {
     if (!this.isEnabled) {
       return null;
     }
@@ -237,14 +238,18 @@ export class BombSystem {
     }
 
     bomb.launch(x, y, targetX, targetY, cfg);
+    if (speedMultiplier !== 1) {
+      bomb.applySpeedMultiplier(speedMultiplier);
+    }
     return bomb;
   }
 
   /**
    * Updates active bomb lifetimes, animations, and off-screen cleanup.
    * @param {number} deltaMs
+   * @param {number} [speedMultiplier=1]
    */
-  update(deltaMs) {
+  update(deltaMs, speedMultiplier = 1) {
     const children = this.group.getChildren();
     for (let i = 0; i < children.length; i += 1) {
       const bomb = children[i];
@@ -252,7 +257,7 @@ export class BombSystem {
         continue;
       }
 
-      const expired = bomb.updateBomb(deltaMs);
+      const expired = bomb.updateBomb(deltaMs, speedMultiplier);
       if (
         expired ||
         isPointOutsideMargin(bomb.x, bomb.y, this.viewportBounds, BOMB_POOL_CONFIG.cleanupMargin)

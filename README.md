@@ -1,6 +1,6 @@
-# 4-Gun Rotational Shooter (Phase 3)
+# 4-Gun Rotational Shooter (Phase 4)
 
-A browser-based, top-down 2D rotational shooting game built with **Phaser.js** and **Vite**. Phase 3 builds on Phase 1 and Phase 2 with progressive survival-time difficulty stages, slower interceptable enemy bombs, standardized aircraft colors, scoring with floating point popups, persistent `localStorage` high score, procedural Web Audio sound effects, and a persistent mute/unmute toggle.
+A browser-based, top-down 2D rotational shooting game built with **Phaser.js** and **Vite**. Phase 4 builds on Phases 1–3 by adding **six rare non-attacking RGB power-up aircraft** that grant instant or timed player powers when destroyed, bringing the total to **11 distinct aircraft types** (5 normal enemies + 6 special power-up aircraft).
 
 ## Technology Stack
 
@@ -11,8 +11,6 @@ A browser-based, top-down 2D rotational shooting game built with **Phaser.js** a
 - **Vite** (`^6.2.0`) — development server and production bundler
 - **Node.js & npm** — dependency management
 
-No external image/audio assets, backend services, or UI frameworks are used.
-
 ## Installation & Running
 
 ```bash
@@ -21,8 +19,6 @@ npm run dev
 ```
 
 Open the local URL printed by Vite (default: `http://localhost:5173`).
-
-Production build & preview:
 
 ```bash
 npm run build
@@ -36,13 +32,7 @@ npm run preview
 | Rotate clockwise | `Right Arrow`, `Up Arrow`, or Mouse Scroll Up |
 | Rotate anticlockwise | `Left Arrow`, `Down Arrow`, or Mouse Scroll Down |
 | Fire volley (all unblocked barrels) | `Left Mouse Button`, `Right Mouse Button`, or `Enter` |
-| Toggle sound effects | Click the `SFX` / `MUTE` button (top-right corner) |
-
-- Holding an arrow key produces continuous, frame-rate-independent rotation.
-- Mouse scrolling rotates incrementally (smoothed across each step).
-- Holding a fire button does **not** auto-fire; each press/click fires one volley (minimum `200 ms` cooldown).
-- While rotation is disabled, rotation inputs are ignored and **not** queued.
-- Clicking the `SFX` / `MUTE` button does not trigger firing.
+| Toggle sound effects | Click `SFX` / `MUTE` button (top-right corner) |
 
 ## Project Structure
 
@@ -62,14 +52,16 @@ npm run preview
     │   ├── EnemyTypeConfig.js
     │   ├── BombConfig.js
     │   ├── DifficultyConfig.js
-    │   └── ScoreConfig.js
+    │   ├── ScoreConfig.js
+    │   └── PowerUpConfig.js
     ├── scenes/
     │   └── GameScene.js
     ├── entities/
     │   ├── Turret.js
     │   ├── Bullet.js
     │   ├── EnemyAircraft.js
-    │   └── EnemyBomb.js
+    │   ├── EnemyBomb.js
+    │   └── PowerUpAircraft.js
     ├── systems/
     │   ├── InputSystem.js
     │   ├── BulletSystem.js
@@ -79,19 +71,49 @@ npm run preview
     │   ├── HealthSystem.js
     │   ├── DifficultySystem.js
     │   ├── ScoreSystem.js
+    │   ├── PowerUpSystem.js
+    │   ├── PowerUpSpawner.js
     │   └── AudioSystem.js
     ├── ui/
     │   ├── HUD.js
+    │   ├── PowerUpHUD.js
     │   └── GameOverUI.js
     └── utils/
         └── MathUtils.js
 ```
 
-## Progressive Difficulty Stages
+## Special RGB Power-Up Aircraft (Phase 4)
 
-Configured in `src/config/DifficultyConfig.js` and driven by active gameplay survival time (`MM:SS`):
+Configured in `src/config/PowerUpConfig.js` and spawned independently by `src/systems/PowerUpSpawner.js`:
 
-| Stage | Name | Survival Time | Scout | Barrel Jammer | Rotation Disabler | Bullet Disruptor | Heavy Destroyer |
+- **Movement speed:** `40–60 px/s` (slower than normal enemies, unaffected by Time Slow)
+- **First eligible spawn:** `15 s` after gameplay starts
+- **Subsequent interval:** Random `15–25 s`
+- **Max simultaneous active:** `1` (does not consume normal enemy spawn limits or alter difficulty progression)
+- **Selection:** Equal weighted random selection across all six types
+- **Visual design:** Six unique futuristic silhouettes with pre-generated additive outline layers smoothly HSV-cycling through rainbow RGB colours, plus a consistent coloured power symbol
+- **Rules:** Non-attacking, one-hit destructible by normal/disrupted/Multi-Shot bullets, grant no destruction points, and grant no power if they escape un-destroyed
+
+| Aircraft | Symbol | Colour | Power | Duration / Value | Effect |
+| --- | :---: | --- | --- | ---: | --- |
+| **Repair Aircraft** | `+` | Green `#22C55E` | Health Recovery | Instant `+25 HP` | Clamped to `100 HP`; never revives; shows actual restored HP; keeps negative effects |
+| **Shield Aircraft** | `◈` | Cyan `#22D3EE` | Protective Shield | `10 s` | Cyan energy dome neutralizes all incoming bombs (no damage, no new debuffs, no interception points); existing debuffs expire normally |
+| **Rapid Fire Aircraft** | `⚡` | Orange `#F97316` | Rapid Fire | `10 s` | Firing cooldown multiplier `0.4` (`200 ms → 80 ms`); manual firing & blocked barrels preserved |
+| **Multi-Shot Aircraft** | `⫶` | Purple `#A855F7` | Triple Shot | `8 s` | `3` bullets per unblocked mouth (`-12°`, `0°`, `+12°`); combines with Bullet Disruption & Rapid Fire |
+| **Freeze Aircraft** | `❄` | Ice blue `#38BDF8` | Time Slow | `8 s` | `0.5×` movement speed for existing and newly spawned normal enemies & bombs; turret, player bullets, power-ups & timers unaffected |
+| **Bonus Aircraft** | `×2` | Gold `#FACC15` | Double Score | `15 s` | `2×` points on enemy destructions & bullet bomb interceptions; golden `×2` HUD badge & doubled floating popups |
+
+### Compatibility & Stacking
+- Different powers can be active simultaneously and expire independently using active gameplay time.
+- Re-collecting an active timed power **refreshes** its duration without stacking strength (no `4×` score, `0.16×` cooldown, or extra bullets).
+- The bullet pool is expanded (`120` initial / `360` max) to support **Rapid Fire + Triple Shot** simultaneously without exhaustion.
+- **ACTIVE POWER-UPS** HUD cards stack cleanly in the bottom-left corner with icon, name, remaining seconds, and countdown progress bar. Power notifications appear briefly at bottom-center without pausing gameplay.
+
+## Normal Enemy Aircraft & Difficulty Stages
+
+Configured in `src/config/EnemyTypeConfig.js` and `src/config/DifficultyConfig.js`:
+
+| Stage | Name | Time | Scout (`#94A3B8`) | Barrel Jammer (`#EAB308`) | Rotation Disabler (`#0EA5E9`) | Bullet Disruptor (`#A855F7`) | Heavy Destroyer (`#EF4444`) |
 | --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | 1 | **EASY** | 0–20 s | 100% | 0% | 0% | 0% | 0% |
 | 2 | **BEGINNER** | 20–40 s | 75% | 25% | 0% | 0% | 0% |
@@ -99,61 +121,23 @@ Configured in `src/config/DifficultyConfig.js` and driven by active gameplay sur
 | 4 | **HARD** | 60–90 s | 50% | 25% | 15% | 10% | 0% |
 | 5 | **EXTREME** | 90 s+ | 45% | 20% | 15% | 15% | 5% |
 
-- When a new stage unlocks, the next available spawn slot prioritizes introducing the newly unlocked aircraft without exceeding `maxActive` (`6`).
-- Existing aircraft, bombs, health, score, and active status effects carry smoothly across stage transitions.
-- A brief non-blocking stage notification banner appears for ~`2.2 s` accompanied by a short transition chime.
+## Enemy Bomb Speeds & Scoring
 
-## Enemy Aircraft & Colours
+| Bomb Type | Speed | Effect | Damage |
+| --- | ---: | --- | ---: |
+| **`BARREL_JAM`** | `90 px/s` | Blocks hit rotated barrel (`2 s`) | 0 |
+| **`ROTATION_DISABLE`** | `80 px/s` | Locks rotation (`2 s`) | 0 |
+| **`BULLET_DISRUPTION`** | `75 px/s` | Zigzag bullets (`3 s`) | 0 |
+| **`HEALTH_DAMAGE`** | `60 px/s` | Heavy impact blast | 15–25 HP |
 
-Configured in `src/config/EnemyTypeConfig.js`:
+Scoring (`src/config/ScoreConfig.js`, doubled during **Double Score**): Scout `+10`, Barrel Jammer `+20`, Rotation Disabler `+30`, Bullet Disruptor `+40`, Heavy Destroyer `+60`, Bomb neutralization `+5`. High score and audio mute preference persist via `localStorage`.
 
-| Enemy Type | Primary Colour | Hex | Silhouette | Speed (px/s) | Bomb Type | Cooldown |
-| --- | --- | --- | --- | ---: | --- | ---: |
-| **Scout Aircraft** | Silver grey | `#94A3B8` | Slim dart fuselage, narrow wings | 115–165 | None | — |
-| **Barrel Jammer Aircraft** | Yellow | `#EAB308` | Boxy mechanical wings, clamp pods | 85–130 | `BARREL_JAM` | 3.5 s |
-| **Rotation Disabler Aircraft** | Electric blue | `#0EA5E9` | Wide triangular delta wings | 90–140 | `ROTATION_DISABLE` | 4.0 s |
-| **Bullet Disruptor Aircraft** | Purple | `#A855F7` | Angular asymmetric wings, coil nodes | 85–135 | `BULLET_DISRUPTION` | 4.5 s |
-| **Heavy Destroyer Aircraft** | Red | `#EF4444` | Large quad-engine heavy bomber | 65–100 | `HEALTH_DAMAGE` | 6.0 s |
+## Audio System
 
-## Specialized Enemy Bombs & Speeds
+`src/systems/AudioSystem.js` synthesizes all arcade SFX procedurally via Web Audio API (`50%` default master volume, compressor limiter, repeat throttling, persistent mute button). Phase 4 adds special aircraft destruction, tailored per-power acquisition chimes, shield impact, and power expiration sounds.
 
-Configured in `src/config/BombConfig.js` (reduced in Phase 3 for fair interception):
+## Known Limitations (Phase 4 Scope)
 
-| Bomb Type | Speed | Lifetime | Effect | Damage |
-| --- | ---: | ---: | --- | ---: |
-| **`BARREL_JAM`** | `90 px/s` | `14 s` | Disables only the hit rotated firing mouth for `2.0 s` (body-only hits consume without jamming) | 0 |
-| **`ROTATION_DISABLE`** | `80 px/s` | `16 s` | Locks arrow-key and wheel rotation for `2.0 s` (inputs ignored, angle preserved) | 0 |
-| **`BULLET_DISRUPTION`** | `75 px/s` | `17 s` | Newly fired bullets weave in purple zigzag paths for `3.0 s` | 0 |
-| **`HEALTH_DAMAGE`** | `60 px/s` | `20 s` | Strong explosion + red damage flash (slowest bomb) | 15–25 HP |
-
-Player bullet speed remains `600 px/s`. Bullet-to-bomb interception runs **before** bomb-to-turret collisions within the same frame so neutralized bombs never damage the player or apply debuffs.
-
-## Scoring & High Score
-
-Configured in `src/config/ScoreConfig.js`:
-
-| Event | Points |
-| --- | ---: |
-| Destroy Scout Aircraft | `+10` |
-| Destroy Barrel Jammer Aircraft | `+20` |
-| Destroy Rotation Disabler Aircraft | `+30` |
-| Destroy Bullet Disruptor Aircraft | `+40` |
-| Destroy Heavy Destroyer Aircraft | `+60` |
-| Neutralize any enemy bomb | `+5` |
-
-- Floating points popups rise and fade over `0.8 s` at the destruction/neutralization site.
-- High score persists locally via `localStorage` (`four_gun_carrom_shooter_high_score_v1`) with graceful fallback if storage is unavailable.
-- Game Over displays Final Score, High Score, Survival Time (`MM:SS`), Highest Stage Reached, and a **NEW HIGH SCORE** badge when beaten during the run.
-
-## Audio System & Controls
-
-- Implemented in `src/systems/AudioSystem.js` using procedural Web Audio API synthesis with a `DynamicsCompressorNode` limiter and per-sound cooldown throttling.
-- Covers all 11 events: firing (once per volley, skipped when all barrels are blocked), enemy destruction (heavier for Heavy Destroyer), bomb release, bomb neutralization, barrel jam, rotation disable, bullet disruption, player damage, stage transition, game over, and restart.
-- Initial master volume is `50%` (`GAME_CONFIG.audio.defaultMasterVolume`).
-- Mute/unmute preference persists via `localStorage` (`four_gun_carrom_shooter_audio_muted_v1`).
-
-## Known Limitations (Phase 3 Scope)
-
-- No weapon upgrades, coins, shops, health recovery, shields, boss battles, online leaderboards, multiplayer, background music, accounts, or backend services are implemented yet.
-- Graphics and sound effects are procedurally generated rather than external sprite/audio files.
+- No power-up inventory, manual activation buttons, shops, coins, permanent upgrades, boss battles, multiplayer, background music, accounts, or backend services are implemented yet.
+- Graphics and audio are procedurally generated rather than external sprite/audio files.
 - Holding a fire button intentionally does not auto-fire.

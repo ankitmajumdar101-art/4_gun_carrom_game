@@ -33,6 +33,7 @@ export class HUD {
     this.lastTimeText = '';
     this.lastStageNumber = -1;
     this.lastMuted = Boolean(options.initialMuted);
+    this.lastDoubleScoreActive = false;
 
     this.stageTween = null;
 
@@ -154,6 +155,17 @@ export class HUD {
     });
     this.stageText.setOrigin(0.5, 0.5);
 
+    this.scoreMultiplierBadge = this.scene.add.text(cx - barW / 2 - 10, y, '×2', {
+      fontFamily: 'system-ui, -apple-system, sans-serif',
+      fontSize: '12px',
+      fontStyle: 'bold',
+      color: '#0f172a',
+      backgroundColor: '#facc15',
+      padding: { x: 5, y: 2 },
+    });
+    this.scoreMultiplierBadge.setOrigin(1, 0.5);
+    this.scoreMultiplierBadge.setVisible(false);
+
     this.container.add([
       scoreLbl,
       this.scoreText,
@@ -161,6 +173,7 @@ export class HUD {
       this.highScoreText,
       this.timeText,
       this.stageText,
+      this.scoreMultiplierBadge,
     ]);
   }
 
@@ -389,6 +402,16 @@ export class HUD {
       this.lastHighScore = highScore;
       this.highScoreText.setText(String(highScore));
     }
+  }
+
+  setDoubleScoreActive(active) {
+    const isActive = Boolean(active);
+    if (isActive === this.lastDoubleScoreActive) {
+      return;
+    }
+    this.lastDoubleScoreActive = isActive;
+    this.scoreMultiplierBadge.setVisible(isActive);
+    this.scoreText.setColor(isActive ? '#fde047' : '#fbbf24');
   }
 
   updateTime(formattedTime) {

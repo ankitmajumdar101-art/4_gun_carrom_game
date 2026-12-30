@@ -1,6 +1,6 @@
 import { GAME_CONFIG } from '../config/gameConfig.js';
 import { Bullet } from '../entities/Bullet.js';
-import { isPointInsideBounds } from '../utils/MathUtils.js';
+import { degToRad, isPointInsideBounds } from '../utils/MathUtils.js';
 
 const NORMAL_BULLET_TEXTURE_KEY = 'player_bullet';
 const DISRUPTED_BULLET_TEXTURE_KEY = 'player_bullet_disrupted';
@@ -100,23 +100,34 @@ export class BulletSystem {
   }
 
   /**
-   * Fires a synchronized volley from all unblocked barrel tips if cooldown has elapsed.
+   * Fires a synchronized volley from all unblocked barrel tips if effective cooldown elapsed.
+   * Supports Rapid Fire cooldown multiplier and Triple Shot angular spread cleanly.
    * @param {Array<{ index: number, x: number, y: number, angleRad: number }>} barrelTips
    * @param {{
    *   isBarrelBlocked?: (index: number) => boolean,
    *   isDisrupted?: boolean,
+   *   cooldownMultiplier?: number,
+   *   bulletsPerMouth?: number,
+   *   spreadAngleDeg?: number,
    * }} [options]
    * @returns {{ fired: boolean, firedIndices: number[] }}
    */
   tryFireVolley(barrelTips, options = {}) {
+    const cooldownMultiplier = options.cooldownMultiplier ?? 1;
+    const effectiveCooldownMs = this.firingCfg.cooldownMs * cooldownMultiplier;
     const now = this.scene.time.now;
-    if (now - this.lastFireTimeMs < this.firingCfg.cooldownMs) {
+    if (now - this.lastFireTimeMs < effectiveCooldownMs) {
       return { fired: false, firedIndices: [] };
     }
 
     const isBarrelBlocked = options.isBarrelBlocked ?? (() => false);
     const isDisrupted = Boolean(options.isDisrupted);
+    const bulletsPerMouth = Math.max(1, options.bulletsPerMouth ?? 1);
+    const spreadAngleRad = degToRad(options.spreadAngleDeg ?? 0);
     const textureKey = isDisrupted ? DISRUPTED_BULLET_TEXTURE_KEY : NORMAL_BULLET_TEXTURE_KEY;
+
+    // Symmetrical angular offsets (e.g., 1 => [0], 3 => [-spread, 0, +spread]).
+    const halfCount = (bulletsPerMouth - 1) / 2;
 
     const firedIndices = [];
     for (let i = 0; i < barrelTips.length; i += 1) {
@@ -129,17 +140,34 @@ export class BulletSystem {
         continue;
       }
 
-      const bullet = this.group.get(tip.x, tip.y, textureKey);
-      if (bullet) {
-        const initialSign = (this.volleyCounter + tip.index) % 2 === 0 ? 1 : -1;
-        bullet.fire(tip.x, tip.y, tip.angleRad, this.bulletCfg.speed, this.bulletCfg.damage, {
-          isDisrupted,
-          textureKey,
-          lateralSpeedPxPerSec: this.disruptCfg.lateralSpeedPxPerSec,
-          halfPeriodSec: this.disruptCfg.halfPeriodSec,
-          forwardSpeedMultiplier: this.disruptCfg.forwardSpeedMultiplier,
-          initialSign,
-        });
+      let mouthFired = false;
+      for (let b = 0; b < bulletsPerMouth; b += 1) {
+        const angleOffset = (b - halfCount) * spreadAngleRad;
+        const bullet = this.group.get(tip.x, tip.y, textureKey);
+        if (!bullet) {
+          continue;
+        }
+
+        const initialSign = (this.volleyCounter + tip.index + b) % 2 === 0 ? 1 : -1;
+        bullet.fire(
+          tip.x,
+          tip.y,
+          tip.angleRad + angleOffset,
+          this.bulletCfg.speed,
+          this.bulletCfg.damage,
+          {
+            isDisrupted,
+            textureKey,
+            lateralSpeedPxPerSec: this.disruptCfg.lateralSpeedPxPerSec,
+            halfPeriodSec: this.disruptCfg.halfPeriodSec,
+            forwardSpeedMultiplier: this.disruptCfg.forwardSpeedMultiplier,
+            initialSign,
+          }
+        );
+        mouthFired = true;
+      }
+
+      if (mouthFired) {
         firedIndices.push(tip.index);
       }
     }

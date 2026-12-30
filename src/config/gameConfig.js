@@ -95,8 +95,8 @@ export const GAME_CONFIG = {
     radius: 5, // Collision radius in pixels.
     length: 16, // Visual capsule length in pixels.
     damage: 1, // Reserved for future multi-hit enemies.
-    poolSize: 64,
-    maxPoolSize: 160,
+    poolSize: 120,
+    maxPoolSize: 360,
     colors: {
       core: 0xfef9c3,
       mid: 0xfbbf24,

@@ -98,20 +98,23 @@ export class EnemyAircraft extends Phaser.Physics.Arcade.Image {
   /**
    * Advances movement state, aligns aircraft nose with instantaneous velocity,
    * and returns whether the aircraft should release a bomb this frame.
+   * Attack cooldown and elapsed timer remain un-slowed while speedMultiplier
+   * slows physical movement cleanly without mutating base speed.
    * @param {number} deltaSec Frame delta time in seconds.
    * @param {number} deltaMs Frame delta time in milliseconds.
    * @param {{ x: number, y: number, width: number, height: number }} damageBounds
    * @param {{ x: number, y: number }} turretPos
    * @param {boolean} canAttackNow
+   * @param {number} [speedMultiplier=1]
    * @returns {boolean} True when this aircraft should drop its specialized bomb now.
    */
-  updateFlight(deltaSec, deltaMs, damageBounds, turretPos, canAttackNow) {
+  updateFlight(deltaSec, deltaMs, damageBounds, turretPos, canAttackNow, speedMultiplier = 1) {
     if (!this.active || this.isDestroyed) {
       return false;
     }
 
-    this.elapsedSec += deltaSec;
-    this.applyVelocity(this.elapsedSec);
+    this.elapsedSec += deltaSec * speedMultiplier;
+    this.applyVelocity(this.elapsedSec, speedMultiplier);
 
     if (!canAttackNow || !this.typeConfig || !this.typeConfig.canAttack) {
       return false;
@@ -140,16 +143,19 @@ export class EnemyAircraft extends Phaser.Physics.Arcade.Image {
   /**
    * Computes and applies velocity vector and rotation angle at elapsed time t.
    * @param {number} t Elapsed flight time in seconds.
+   * @param {number} [speedMultiplier=1] Derived movement multiplier (e.g. Time Slow = 0.5).
    */
-  applyVelocity(t) {
-    let vx = this.baseDirX * this.speed;
-    let vy = this.baseDirY * this.speed;
+  applyVelocity(t, speedMultiplier = 1) {
+    const effectiveSpeed = this.speed * speedMultiplier;
+    let vx = this.baseDirX * effectiveSpeed;
+    let vy = this.baseDirY * effectiveSpeed;
 
     if (this.pathType === 'curved' && this.curveAmplitude > 0) {
       const lateralSpeed =
         this.curveAmplitude *
         this.curveFrequency *
-        Math.cos(this.curveFrequency * t + this.curvePhase);
+        Math.cos(this.curveFrequency * t + this.curvePhase) *
+        speedMultiplier;
       vx += this.perpDirX * lateralSpeed;
       vy += this.perpDirY * lateralSpeed;
     }

@@ -300,6 +300,61 @@ export class AudioSystem {
     this.playTone({ type: 'triangle', startFreq: 660, endFreq: 880, durationSec: 0.14, volume: 0.15, delaySec: 0.08 });
   }
 
+  // --- Phase 4 Power-Up Sound Effects ---
+
+  /** Special RGB power-up aircraft destruction pop. */
+  playPowerUpDestroy() {
+    if (!this.canPlay('powerup_destroy', 80)) return;
+    this.playTone({ type: 'triangle', startFreq: 520, endFreq: 1040, durationSec: 0.12, volume: 0.16 });
+    this.playNoise({ durationSec: 0.12, volume: 0.1, filterFreq: 2400, filterEndFreq: 900 });
+  }
+
+  /** Plays a single tailored chime for each power-up acquisition (no loud stacking). */
+  playPowerUpAcquire(powerId) {
+    if (!this.canPlay('powerup_acquire', 80)) return;
+    if (powerId === 'repair') {
+      // Soft rising healing chime
+      this.playTone({ type: 'sine', startFreq: 523, endFreq: 659, durationSec: 0.14, volume: 0.18 });
+      this.playTone({ type: 'sine', startFreq: 659, endFreq: 784, durationSec: 0.2, volume: 0.18, delaySec: 0.09 });
+    } else if (powerId === 'shield') {
+      // Futuristic shield activation hum
+      this.playTone({ type: 'triangle', startFreq: 330, endFreq: 660, durationSec: 0.2, volume: 0.18 });
+      this.playTone({ type: 'sine', startFreq: 660, endFreq: 990, durationSec: 0.18, volume: 0.14, delaySec: 0.08 });
+    } else if (powerId === 'rapid_fire') {
+      // Crisp energetic power surge
+      this.playTone({ type: 'sawtooth', startFreq: 420, endFreq: 940, durationSec: 0.12, volume: 0.13 });
+      this.playTone({ type: 'triangle', startFreq: 620, endFreq: 1240, durationSec: 0.14, volume: 0.14, delaySec: 0.06 });
+    } else if (powerId === 'multi_shot') {
+      // Triple ascending spread chord
+      this.playTone({ type: 'triangle', startFreq: 440, endFreq: 554, durationSec: 0.09, volume: 0.14 });
+      this.playTone({ type: 'triangle', startFreq: 554, endFreq: 659, durationSec: 0.09, volume: 0.14, delaySec: 0.05 });
+      this.playTone({ type: 'triangle', startFreq: 659, endFreq: 880, durationSec: 0.14, volume: 0.16, delaySec: 0.1 });
+    } else if (powerId === 'freeze') {
+      // Crystalline icy descend
+      this.playTone({ type: 'sine', startFreq: 1180, endFreq: 740, durationSec: 0.16, volume: 0.15 });
+      this.playTone({ type: 'sine', startFreq: 880, endFreq: 440, durationSec: 0.22, volume: 0.15, delaySec: 0.08 });
+    } else if (powerId === 'bonus') {
+      // Golden celebratory double-ding
+      this.playTone({ type: 'triangle', startFreq: 659, endFreq: 659, durationSec: 0.1, volume: 0.17 });
+      this.playTone({ type: 'triangle', startFreq: 988, endFreq: 1318, durationSec: 0.22, volume: 0.18, delaySec: 0.09 });
+    } else {
+      this.playTone({ type: 'sine', startFreq: 520, endFreq: 880, durationSec: 0.16, volume: 0.16 });
+    }
+  }
+
+  /** Shield neutralizing an incoming enemy bomb. */
+  playShieldImpact() {
+    if (!this.canPlay('shield_impact', 70)) return;
+    this.playTone({ type: 'sine', startFreq: 760, endFreq: 380, durationSec: 0.12, volume: 0.16 });
+    this.playTone({ type: 'triangle', startFreq: 1120, endFreq: 620, durationSec: 0.08, volume: 0.1, delaySec: 0.01 });
+  }
+
+  /** Short subtle cue when a timed power expires. */
+  playPowerExpire() {
+    if (!this.canPlay('power_expire', 120)) return;
+    this.playTone({ type: 'sine', startFreq: 440, endFreq: 260, durationSec: 0.14, volume: 0.11 });
+  }
+
   destroy() {
     if (this.isDestroyed) return;
     this.isDestroyed = true;

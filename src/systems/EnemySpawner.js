@@ -568,8 +568,9 @@ export class EnemySpawner {
    * Advances spawn timer, updates all active aircraft paths & attack timers,
    * and recycles aircraft beyond the extended cleanup margin.
    * @param {number} deltaMs
+   * @param {number} [speedMultiplier=1]
    */
-  update(deltaMs) {
+  update(deltaMs, speedMultiplier = 1) {
     const deltaSec = deltaMs / 1000;
 
     if (this.isSpawningEnabled) {
@@ -592,7 +593,8 @@ export class EnemySpawner {
         deltaMs,
         this.damageBounds,
         this.turretPos,
-        this.isAttackEnabled
+        this.isAttackEnabled,
+        speedMultiplier
       );
 
       if (shouldDropBomb) {

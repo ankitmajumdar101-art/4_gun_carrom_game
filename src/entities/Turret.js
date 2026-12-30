@@ -99,6 +99,9 @@ export class Turret {
     }));
 
     this.effectAnimTimeSec = 0;
+    this.shieldRadius = this.cfg.barrelLength + 18;
+    this.shieldImpactTimerMs = 0;
+    this.healPulseTimerMs = 0;
     this.syncTransform();
   }
 
@@ -250,11 +253,12 @@ export class Turret {
   }
 
   /**
-   * Updates muzzle flashes, damage flash, and live status-effect visual overlays.
+   * Updates muzzle flashes, damage flash, and live status-effect + power-up visual overlays.
    * @param {number} deltaMs
    * @param {import('../systems/StatusEffectSystem.js').StatusEffectSystem} statusEffects
+   * @param {import('../systems/PowerUpSystem.js').PowerUpSystem} [powerUps]
    */
-  update(deltaMs, statusEffects) {
+  update(deltaMs, statusEffects, powerUps) {
     this.effectAnimTimeSec += deltaMs / 1000;
 
     for (let i = 0; i < this.muzzleFlashTimersMs.length; i += 1) {
@@ -271,19 +275,28 @@ export class Turret {
       this.damageFlashGraphics.setAlpha(progress);
     }
 
-    this.renderStatusOverlays(statusEffects);
+    if (this.shieldImpactTimerMs > 0) {
+      this.shieldImpactTimerMs = Math.max(0, this.shieldImpactTimerMs - deltaMs);
+    }
+
+    if (this.healPulseTimerMs > 0) {
+      this.healPulseTimerMs = Math.max(0, this.healPulseTimerMs - deltaMs);
+    }
+
+    this.renderStatusOverlays(statusEffects, powerUps);
   }
 
   /**
    * Renders dynamic per-barrel jam markers, rotation-lock electric ring,
-   * and bullet-disruption distortion aura around the turret.
+   * bullet-disruption distortion aura, and Phase 4 power-up visual cues.
    * @param {import('../systems/StatusEffectSystem.js').StatusEffectSystem} statusEffects
+   * @param {import('../systems/PowerUpSystem.js').PowerUpSystem} [powerUps]
    */
-  renderStatusOverlays(statusEffects) {
+  renderStatusOverlays(statusEffects, powerUps) {
     const g = this.statusOverlayGraphics;
     g.clear();
 
-    if (!statusEffects || this.isDestroyed) {
+    if (this.isDestroyed) {
       for (let i = 0; i < this.barrelCountdownTexts.length; i += 1) {
         this.barrelCountdownTexts[i].setVisible(false);
       }
@@ -293,6 +306,63 @@ export class Turret {
     const { bodyRadius, barrelLength, colors } = this.cfg;
     const baseAngleRad = degToRad(this.angleDeg);
     const pulse = 0.5 + 0.5 * Math.sin(this.effectAnimTimeSec * 12);
+
+    // 0. Power-up visuals around the turret
+    if (powerUps) {
+      // Rapid Fire subtle orange hub glow
+      if (powerUps.isRapidFireActive()) {
+        g.lineStyle(3, 0xf97316, 0.45 + pulse * 0.3);
+        g.strokeCircle(this.fixedX, this.fixedY, bodyRadius + 6);
+      }
+
+      // Triple Shot subtle purple muzzle rings
+      if (powerUps.isTripleShotActive()) {
+        g.lineStyle(2, 0xc084fc, 0.6 + pulse * 0.25);
+        for (let i = 0; i < this.barrelOffsetsRad.length; i += 1) {
+          if (statusEffects && statusEffects.isBarrelBlocked(i)) continue;
+          const worldAngle = baseAngleRad + this.barrelOffsetsRad[i];
+          const muzzlePos = projectPoint(this.fixedX, this.fixedY, worldAngle, barrelLength);
+          g.strokeCircle(muzzlePos.x, muzzlePos.y, 9);
+        }
+      }
+
+      // Health Recovery expanding green pulse
+      if (this.healPulseTimerMs > 0) {
+        const t = 1 - this.healPulseTimerMs / 480;
+        const r = bodyRadius + 8 + t * 52;
+        g.lineStyle(4, 0x22c55e, (1 - t) * 0.9);
+        g.strokeCircle(this.fixedX, this.fixedY, r);
+        g.fillStyle(0x22c55e, (1 - t) * 0.16);
+        g.fillCircle(this.fixedX, this.fixedY, r);
+      }
+
+      // Protective cyan energy shield dome
+      if (powerUps.isShieldActive()) {
+        const impactBoost = this.shieldImpactTimerMs > 0 ? this.shieldImpactTimerMs / 180 : 0;
+        const sR = this.shieldRadius + impactBoost * 4;
+        g.fillStyle(0x22d3ee, 0.08 + impactBoost * 0.16);
+        g.fillCircle(this.fixedX, this.fixedY, sR);
+        g.lineStyle(3 + impactBoost * 2, impactBoost > 0.2 ? 0xe0f2fe : 0x22d3ee, 0.72 + pulse * 0.18);
+        g.strokeCircle(this.fixedX, this.fixedY, sR);
+
+        // Rotating futuristic shield arcs
+        const arcSpin = this.effectAnimTimeSec * 1.4;
+        g.lineStyle(2, 0xa5f3fc, 0.75);
+        for (let i = 0; i < 3; i += 1) {
+          const a0 = arcSpin + (i * Math.PI * 2) / 3;
+          g.beginPath();
+          g.arc(this.fixedX, this.fixedY, sR + 5, a0, a0 + 0.7);
+          g.strokePath();
+        }
+      }
+    }
+
+    if (!statusEffects) {
+      for (let i = 0; i < this.barrelCountdownTexts.length; i += 1) {
+        this.barrelCountdownTexts[i].setVisible(false);
+      }
+      return;
+    }
 
     // 1. Per-barrel blocked warning glow, red cross, and upright countdown badge.
     for (let i = 0; i < this.barrelOffsetsRad.length; i += 1) {
@@ -383,6 +453,24 @@ export class Turret {
   }
 
   /**
+   * Triggers a green healing pulse around the turret.
+   */
+  triggerHealPulse() {
+    this.healPulseTimerMs = 480;
+  }
+
+  /**
+   * Triggers a brief cyan impact shimmer on the active shield dome.
+   */
+  triggerShieldImpact() {
+    this.shieldImpactTimerMs = 180;
+  }
+
+  getShieldRadius() {
+    return this.shieldRadius;
+  }
+
+  /**
    * Checks whether a bomb at (x, y) with radius collides with any rotated barrel segment.
    * Returns the index of the closest hit barrel (0..3), or -1 if no barrel is hit.
    * @param {number} x
@@ -470,6 +558,8 @@ export class Turret {
     this.isDestroyed = false;
     this.container.setVisible(true);
     this.damageFlashTimerMs = 0;
+    this.shieldImpactTimerMs = 0;
+    this.healPulseTimerMs = 0;
     this.damageFlashGraphics.setAlpha(0);
     this.muzzleFlashTimersMs.fill(0);
     for (let i = 0; i < this.muzzleFlashGraphics.length; i += 1) {

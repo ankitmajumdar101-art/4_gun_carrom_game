@@ -36,6 +36,28 @@ export class HealthSystem {
   }
 
   /**
+   * Restores health up to maxHealth. Never revives a dead player.
+   * Returns the actual HP restored.
+   * @param {number} amount
+   * @returns {number}
+   */
+  heal(amount) {
+    if (amount <= 0 || this.currentHealth <= 0 || this.currentHealth >= this.maxHealth) {
+      return 0;
+    }
+
+    const previous = this.currentHealth;
+    this.currentHealth = Math.min(this.maxHealth, this.currentHealth + amount);
+    const restored = this.currentHealth - previous;
+
+    if (restored > 0) {
+      this.onChange(this.currentHealth, this.maxHealth, restored);
+    }
+
+    return restored;
+  }
+
+  /**
    * Restores health to full maximum (used on game restart).
    */
   reset() {

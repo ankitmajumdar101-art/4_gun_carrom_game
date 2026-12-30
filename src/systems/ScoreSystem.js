@@ -69,19 +69,21 @@ export class ScoreSystem {
   /**
    * Awards points for destroying the specified enemy aircraft type.
    * @param {string} enemyTypeId
+   * @param {number} [multiplier=1]
    * @returns {number}
    */
-  awardEnemyDestroyed(enemyTypeId) {
-    const points = SCORE_CONFIG.enemyPoints[enemyTypeId] ?? 0;
-    return this.addPoints(points);
+  awardEnemyDestroyed(enemyTypeId, multiplier = 1) {
+    const basePoints = SCORE_CONFIG.enemyPoints[enemyTypeId] ?? 0;
+    return this.addPoints(Math.round(basePoints * multiplier));
   }
 
   /**
    * Awards points for neutralizing an enemy bomb with a player bullet.
+   * @param {number} [multiplier=1]
    * @returns {number}
    */
-  awardBombNeutralized() {
-    return this.addPoints(SCORE_CONFIG.bombNeutralizePoints);
+  awardBombNeutralized(multiplier = 1) {
+    return this.addPoints(Math.round(SCORE_CONFIG.bombNeutralizePoints * multiplier));
   }
 
   getScore() {
