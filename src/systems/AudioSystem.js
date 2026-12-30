@@ -24,8 +24,19 @@ export class AudioSystem {
     this.isDestroyed = false;
 
     this.handleUnlockGesture = this.unlock.bind(this);
+    this.handleVisibilityChange = this.onVisibilityChange.bind(this);
     window.addEventListener('pointerdown', this.handleUnlockGesture, { passive: true });
     window.addEventListener('keydown', this.handleUnlockGesture, { passive: true });
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+  }
+
+  onVisibilityChange() {
+    if (!this.ctx) return;
+    if (document.hidden && this.ctx.state === 'running') {
+      this.ctx.suspend().catch(() => {});
+    } else if (!document.hidden && this.ctx.state === 'suspended' && !this.muted) {
+      this.ctx.resume().catch(() => {});
+    }
   }
 
   loadMutePreference() {
@@ -361,6 +372,7 @@ export class AudioSystem {
 
     window.removeEventListener('pointerdown', this.handleUnlockGesture);
     window.removeEventListener('keydown', this.handleUnlockGesture);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
     this.lastPlayedAtMs.clear();
 
     if (this.ctx) {

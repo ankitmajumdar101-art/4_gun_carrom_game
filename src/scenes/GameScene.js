@@ -1,15 +1,10 @@
 import Phaser from 'phaser';
 import { BOMB_CONFIGS, BOMB_TYPES } from '../config/BombConfig.js';
 import { POWER_UP_IDS } from '../config/PowerUpConfig.js';
+import { computeResponsiveLayout, RESPONSIVE_CONFIG } from '../config/ResponsiveConfig.js';
 import { SCORE_CONFIG } from '../config/ScoreConfig.js';
 import { VISUAL_CONFIG } from '../config/VisualConfig.js';
-import {
-  GAME_CONFIG,
-  getCenterPosition,
-  getDamageBoundary,
-  getRestrictedZoneRadius,
-  getViewportBounds,
-} from '../config/gameConfig.js';
+import { GAME_CONFIG, getRestrictedZoneRadius } from '../config/gameConfig.js';
 import { Turret } from '../entities/Turret.js';
 import { AudioSystem } from '../systems/AudioSystem.js';
 import { BombSystem } from '../systems/BombSystem.js';
@@ -26,23 +21,34 @@ import { StatusEffectSystem } from '../systems/StatusEffectSystem.js';
 import { GameOverUI } from '../ui/GameOverUI.js';
 import { HUD } from '../ui/HUD.js';
 import { PowerUpHUD } from '../ui/PowerUpHUD.js';
+import { TouchControls } from '../ui/TouchControls.js';
+import { hasTouchCapability } from '../utils/DeviceDetector.js';
 import { EffectsManager } from '../utils/EffectsManager.js';
+import { FullscreenManager } from '../utils/FullscreenManager.js';
 import { isPointInsideBounds, randomInt } from '../utils/MathUtils.js';
+import { enforceRestrictedZoneBoundary } from '../utils/RestrictedZoneAvoidance.js';
 
 /**
- * Primary gameplay scene integrating Phases 1–5:
- * - Animated 7-layer deep-space parallax battlefield
- * - Holographic boundary, dual radar circles, and aircraft restricted zone (180 px)
- * - Realistic metallic enemy fighters, futuristic RGB support craft, recoil turret
- * - Full pooled bullets/bombs/enemies/power-ups, VFX debris/smoke/sparks, audio & HUD
+ * Primary gameplay scene integrating Phases 1–6:
+ * - Edge-to-edge Phaser.Scale.RESIZE full-viewport battlefield
+ * - Uniform world camera scaling (zero distortion on phone, tablet, laptop, 4K)
+ * - Dynamic battlefield border & safe entity remapping on resize/orientation change
+ * - Multi-touch controls (CCW, CW, Fire hold-to-repeat) + optional fullscreen
+ * - Responsive DOM HUD, Power-Up HUD, Game Over UI with safe-area support
+ * - All Phase 1–5 mechanics: 5 enemies, 6 RGB power-ups, 4 bombs, 180px restricted zone,
+ *   7-layer deep-space parallax, realistic turret recoil/damage states, VFX & Web Audio
  */
 export class GameScene extends Phaser.Scene {
   constructor() {
     super({ key: 'GameScene' });
 
-    this.damageBounds = getDamageBoundary();
-    this.viewportBounds = getViewportBounds();
-    this.centerPos = getCenterPosition();
+    this.layout = computeResponsiveLayout(
+      window.innerWidth || GAME_CONFIG.width,
+      window.innerHeight || GAME_CONFIG.height
+    );
+    this.damageBounds = this.layout.damageBounds;
+    this.viewportBounds = this.layout.viewportBounds;
+    this.centerPos = this.layout.centerPos;
     this.restrictedRadius = getRestrictedZoneRadius();
 
     this.isGameOver = false;
@@ -66,20 +72,41 @@ export class GameScene extends Phaser.Scene {
     this.audioSystem = null;
     this.hud = null;
     this.powerUpHUD = null;
+    this.touchControls = null;
     this.gameOverUI = null;
+    this.fullscreenManager = null;
     this.timeSlowOverlay = null;
     this.radarSpinSec = 0;
     this.floatingTexts = new Set();
+    this.resizeDebounceTimer = null;
   }
 
   create() {
     this.isGameOver = false;
     this.cameras.main.setBackgroundColor('#02040a');
 
+    // Compute fresh layout matching actual live Phaser canvas size.
+    this.layout = computeResponsiveLayout(this.scale.width, this.scale.height);
+    this.damageBounds = this.layout.damageBounds;
+    this.viewportBounds = this.layout.viewportBounds;
+    this.centerPos = this.layout.centerPos;
+    this.applyCameraLayout();
+
+    const overlayRoot = document.getElementById('ui-overlay');
+
     // 1. Multi-layer animated deep-space parallax background (strictly decorative)
     this.spaceBackground = new SpaceBackground(this);
+    this.spaceBackground.resize(this.layout.worldWidth, this.layout.worldHeight);
 
-    // 2. Holographic tactical boundary, dual radar circles, & restricted-zone visual ring
+    // 2. Dynamic holographic battlefield border, radar circles, & restricted-zone ring
+    this.battlefieldGraphics = this.add.graphics();
+    this.battlefieldGraphics.setDepth(1);
+    this.radarAnimGraphics = this.add.graphics();
+    this.radarAnimGraphics.setDepth(2);
+    if (VISUAL_CONFIG.restrictedZone.debugVisualization) {
+      this.debugZoneGraphics = this.add.graphics();
+      this.debugZoneGraphics.setDepth(80);
+    }
     this.drawBattlefield();
     this.createTimeSlowOverlay();
     this.effects = new EffectsManager(this);
@@ -87,15 +114,44 @@ export class GameScene extends Phaser.Scene {
     this.audioSystem = new AudioSystem();
     this.statusEffects = new StatusEffectSystem(GAME_CONFIG.turret.barrelCount);
     this.powerUpSystem = new PowerUpSystem();
+    this.fullscreenManager = new FullscreenManager((isFs) => {
+      if (this.hud) {
+        this.hud.setFullscreenState(isFs);
+      }
+    });
 
-    this.hud = new HUD(this, this.damageBounds, {
+    this.touchControls = new TouchControls(overlayRoot, {
+      onFireTap: () => {
+        if (!this.isGameOver) {
+          this.handleFireVolley();
+        }
+      },
+      onInteraction: () => {
+        if (this.audioSystem) {
+          this.audioSystem.unlock();
+        }
+      },
+    });
+
+    this.hud = new HUD(overlayRoot, {
       initialMuted: this.audioSystem.isMuted(),
+      initialTouchVisible: this.touchControls.isVisible(),
+      showTouchToggle: hasTouchCapability(),
+      showFullscreenButton: this.fullscreenManager.isSupported(),
       onToggleMute: () => {
         const nowMuted = this.audioSystem.toggleMute();
         this.hud.setMutedState(nowMuted);
       },
+      onToggleTouch: () => {
+        const nowVisible = this.touchControls.toggleVisibility();
+        this.hud.setTouchToggleState(nowVisible);
+      },
+      onToggleFullscreen: () => {
+        this.fullscreenManager.toggle(document.getElementById('game-shell') || document.documentElement);
+      },
     });
-    this.powerUpHUD = new PowerUpHUD(this, this.damageBounds);
+    this.powerUpHUD = new PowerUpHUD(overlayRoot);
+    this.gameOverUI = new GameOverUI(overlayRoot, () => this.restartGame());
 
     this.scoreSystem = new ScoreSystem((score, highScore) => {
       if (this.hud) {
@@ -139,13 +195,17 @@ export class GameScene extends Phaser.Scene {
       isRotationDisabled: () =>
         Boolean(this.statusEffects && this.statusEffects.isRotationDisabled()),
       isInputEnabled: () => !this.isGameOver,
-      shouldIgnorePointerDown: (gx, gy) =>
-        Boolean(this.hud && this.hud.isPointOverAudioButton(gx, gy)),
+      shouldIgnorePointerDown: (_gx, _gy, event) =>
+        Boolean(this.hud && this.hud.isEventFromHudControl(event)),
+      getTouchRotationDir: () =>
+        this.touchControls ? this.touchControls.getRotationDirection() : 0,
     });
 
-    this.gameOverUI = new GameOverUI(this, () => this.restartGame());
-
     this.bindGameplayEvents();
+
+    // Responsive resize & orientation handling
+    this.handleScaleResize = (gameSize) => this.scheduleResize(gameSize.width, gameSize.height);
+    this.scale.on(Phaser.Scale.Events.RESIZE, this.handleScaleResize);
 
     const initialStage = this.difficultySystem.getCurrentStage();
     this.hud.updateHealth(this.healthSystem.getHealth(), this.healthSystem.getMaxHealth());
@@ -159,6 +219,122 @@ export class GameScene extends Phaser.Scene {
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
     this.events.once(Phaser.Scenes.Events.DESTROY, this.cleanup, this);
+  }
+
+  applyCameraLayout() {
+    const cam = this.cameras.main;
+    cam.setZoom(this.layout.worldScale);
+    cam.centerOn(this.layout.centerPos.x, this.layout.centerPos.y);
+  }
+
+  scheduleResize(cssWidth, cssHeight) {
+    if (this.resizeDebounceTimer) {
+      window.clearTimeout(this.resizeDebounceTimer);
+    }
+    this.resizeDebounceTimer = window.setTimeout(() => {
+      this.resizeDebounceTimer = null;
+      this.applyViewportResize(cssWidth, cssHeight);
+    }, RESPONSIVE_CONFIG.resizeDebounceMs);
+  }
+
+  /**
+   * Seamlessly adapts battlefield, camera, bounds, background, and active entities
+   * to any viewport resize or orientation change WITHOUT restarting gameplay.
+   */
+  applyViewportResize(cssWidth, cssHeight) {
+    if (!this.turret || !this.spaceBackground) {
+      return;
+    }
+
+    const oldCenterX = this.centerPos.x;
+    const oldCenterY = this.centerPos.y;
+
+    this.layout = computeResponsiveLayout(cssWidth, cssHeight);
+    this.damageBounds = this.layout.damageBounds;
+    this.viewportBounds = this.layout.viewportBounds;
+    this.centerPos = this.layout.centerPos;
+
+    const shiftX = this.centerPos.x - oldCenterX;
+    const shiftY = this.centerPos.y - oldCenterY;
+
+    // Clear held inputs safely during orientation/resize changes.
+    if (this.inputSystem) {
+      this.inputSystem.clearHeldInputs();
+    }
+    if (this.touchControls) {
+      this.touchControls.clearAllPointers();
+    }
+
+    this.applyCameraLayout();
+    this.spaceBackground.resize(this.layout.worldWidth, this.layout.worldHeight);
+    this.turret.setCenterPosition(this.centerPos.x, this.centerPos.y);
+
+    this.bulletSystem.updateBounds(this.damageBounds);
+    this.bombSystem.updateBounds(this.viewportBounds);
+    this.enemySpawner.updateBounds(this.viewportBounds, this.damageBounds, this.centerPos);
+    this.powerUpSpawner.updateBounds(this.viewportBounds);
+
+    this.drawBattlefield();
+    this.resizeTimeSlowOverlay();
+
+    // Shift active gameplay entities relative to the new center so gameplay stays continuous.
+    if (Math.abs(shiftX) > 0.01 || Math.abs(shiftY) > 0.01) {
+      const bullets = this.bulletSystem.getGroup().getChildren();
+      for (let i = 0; i < bullets.length; i += 1) {
+        const b = bullets[i];
+        if (!b.active) continue;
+        b.setPosition(b.x + shiftX, b.y + shiftY);
+        if (!isPointInsideBounds(b.x, b.y, this.damageBounds)) {
+          b.deactivate();
+        }
+      }
+
+      const bombs = this.bombSystem.getGroup().getChildren();
+      for (let i = 0; i < bombs.length; i += 1) {
+        const bomb = bombs[i];
+        if (!bomb.active) continue;
+        bomb.setPosition(bomb.x + shiftX, bomb.y + shiftY);
+      }
+
+      const enemies = this.enemySpawner.getGroup().getChildren();
+      for (let i = 0; i < enemies.length; i += 1) {
+        const enemy = enemies[i];
+        if (!enemy.active) continue;
+        let nx = enemy.x + shiftX;
+        let ny = enemy.y + shiftY;
+        const guard = enforceRestrictedZoneBoundary(
+          nx,
+          ny,
+          enemy.hitboxRadius,
+          this.centerPos.x,
+          this.centerPos.y,
+          this.restrictedRadius
+        );
+        enemy.setPosition(guard.x, guard.y);
+      }
+
+      const powerUps = this.powerUpSpawner.getGroup().getChildren();
+      for (let i = 0; i < powerUps.length; i += 1) {
+        const pu = powerUps[i];
+        if (!pu.active) continue;
+        let nx = pu.x + shiftX;
+        let ny = pu.y + shiftY;
+        const guard = enforceRestrictedZoneBoundary(
+          nx,
+          ny,
+          pu.hitboxRadius,
+          this.centerPos.x,
+          this.centerPos.y,
+          this.restrictedRadius
+        );
+        pu.setPosition(guard.x, guard.y);
+        pu.syncVisuals(0);
+      }
+
+      for (const txt of this.floatingTexts) {
+        txt.setPosition(txt.x + shiftX, txt.y + shiftY);
+      }
+    }
   }
 
   bindGameplayEvents() {
@@ -194,62 +370,60 @@ export class GameScene extends Phaser.Scene {
   }
 
   /**
-   * Draws holographic translucent battlefield boundary, subtle space grid,
-   * the two existing radar circles (120px & 240px), and the restricted-zone ring (180px).
+   * Redraws dynamic holographic battlefield border, subtle grid, radar circles (120/240),
+   * and restricted-zone ring (180) for the current responsive layout.
    */
   drawBattlefield() {
+    const g = this.battlefieldGraphics;
+    g.clear();
+
     const { battlefield } = GAME_CONFIG;
-    const { colors, gridMinorSize, gridMajorSize, innerCircleRadius, outerCircleRadius } = battlefield;
+    const { colors, gridMinorSize, gridMajorSize, innerCircleRadius, outerCircleRadius } =
+      battlefield;
     const b = this.damageBounds;
     const cx = this.centerPos.x;
     const cy = this.centerPos.y;
     const rZone = this.restrictedRadius;
 
-    const g = this.add.graphics();
-    g.setDepth(1);
-    this.battlefieldGraphics = g;
-
-    // Very subtle translucent tactical tint inside damage boundary so space shines through
-    g.fillStyle(0x06101f, 0.24);
+    g.fillStyle(0x06101f, 0.22);
     g.fillRect(b.x, b.y, b.width, b.height);
 
-    // Subtle holographic minor grid lines
-    g.lineStyle(1, colors.minorGrid, 0.24);
+    // Subtle holographic grid lines aligned to center pivot for crisp symmetry
+    g.lineStyle(1, colors.minorGrid, 0.22);
     g.beginPath();
-    for (
-      let x = Math.ceil(b.x / gridMinorSize) * gridMinorSize;
-      x < b.x + b.width;
-      x += gridMinorSize
-    ) {
+    for (let x = cx; x <= b.x + b.width; x += gridMinorSize) {
       g.moveTo(x, b.y);
       g.lineTo(x, b.y + b.height);
     }
-    for (
-      let y = Math.ceil(b.y / gridMinorSize) * gridMinorSize;
-      y < b.y + b.height;
-      y += gridMinorSize
-    ) {
+    for (let x = cx - gridMinorSize; x >= b.x; x -= gridMinorSize) {
+      g.moveTo(x, b.y);
+      g.lineTo(x, b.y + b.height);
+    }
+    for (let y = cy; y <= b.y + b.height; y += gridMinorSize) {
+      g.moveTo(b.x, y);
+      g.lineTo(b.x + b.width, y);
+    }
+    for (let y = cy - gridMinorSize; y >= b.y; y -= gridMinorSize) {
       g.moveTo(b.x, y);
       g.lineTo(b.x + b.width, y);
     }
     g.strokePath();
 
-    // Major grid lines
-    g.lineStyle(1.2, colors.majorGrid, 0.34);
+    g.lineStyle(1.2, colors.majorGrid, 0.3);
     g.beginPath();
-    for (
-      let x = Math.ceil(b.x / gridMajorSize) * gridMajorSize;
-      x < b.x + b.width;
-      x += gridMajorSize
-    ) {
+    for (let x = cx; x <= b.x + b.width; x += gridMajorSize) {
       g.moveTo(x, b.y);
       g.lineTo(x, b.y + b.height);
     }
-    for (
-      let y = Math.ceil(b.y / gridMajorSize) * gridMajorSize;
-      y < b.y + b.height;
-      y += gridMajorSize
-    ) {
+    for (let x = cx - gridMajorSize; x >= b.x; x -= gridMajorSize) {
+      g.moveTo(x, b.y);
+      g.lineTo(x, b.y + b.height);
+    }
+    for (let y = cy; y <= b.y + b.height; y += gridMajorSize) {
+      g.moveTo(b.x, y);
+      g.lineTo(b.x + b.width, y);
+    }
+    for (let y = cy - gridMajorSize; y >= b.y; y -= gridMajorSize) {
       g.moveTo(b.x, y);
       g.lineTo(b.x + b.width, y);
     }
@@ -264,7 +438,7 @@ export class GameScene extends Phaser.Scene {
     g.lineTo(cx, b.y + b.height);
     g.strokePath();
 
-    // Subtle translucent tint denoting the restricted no-fly zone
+    // Subtle restricted no-fly zone fill
     g.fillStyle(0x0ea5e9, 0.045);
     g.fillCircle(cx, cy, rZone);
 
@@ -272,13 +446,12 @@ export class GameScene extends Phaser.Scene {
     g.lineStyle(4, colors.centerReticle, 0.08);
     g.strokeCircle(cx, cy, innerCircleRadius);
     g.strokeCircle(cx, cy, outerCircleRadius);
-
     g.lineStyle(1.4, colors.centerReticle, 0.44);
     g.strokeCircle(cx, cy, innerCircleRadius);
     g.lineStyle(1.2, colors.centerReticle, 0.36);
     g.strokeCircle(cx, cy, outerCircleRadius);
 
-    // Futuristic radar tick marks along inner & outer circles
+    // Radar ticks
     g.lineStyle(1.2, 0x7dd3fc, 0.4);
     for (let deg = 0; deg < 360; deg += 30) {
       const a = (deg * Math.PI) / 180;
@@ -290,7 +463,7 @@ export class GameScene extends Phaser.Scene {
       g.strokePath();
     }
 
-    // Subtle dashed holographic boundary mark at restrictedRadius (180 px)
+    // Dashed holographic restricted-zone boundary (180 px)
     const dashCount = 36;
     const step = (Math.PI * 2) / dashCount;
     g.lineStyle(1.3, 0x38bdf8, 0.48);
@@ -302,15 +475,15 @@ export class GameScene extends Phaser.Scene {
       g.strokePath();
     }
 
-    // Outer holographic bullet damage boundary border
-    g.lineStyle(7, colors.boundaryGlow, 0.14);
+    // Thin futuristic holographic edge-to-edge damage boundary border
+    g.lineStyle(6, colors.boundaryGlow, 0.14);
     g.strokeRect(b.x, b.y, b.width, b.height);
-    g.lineStyle(2.2, colors.boundaryStroke, 0.9);
+    g.lineStyle(2, colors.boundaryStroke, 0.88);
     g.strokeRect(b.x, b.y, b.width, b.height);
 
-    // High-visibility amber corner brackets
-    const bracketLen = 30;
-    g.lineStyle(4, colors.cornerBracket, 0.95);
+    // Corner brackets
+    const bracketLen = 26;
+    g.lineStyle(3.5, colors.cornerBracket, 0.92);
     g.beginPath();
     g.moveTo(b.x, b.y + bracketLen);
     g.lineTo(b.x, b.y);
@@ -329,14 +502,8 @@ export class GameScene extends Phaser.Scene {
     g.lineTo(b.x, b.y + b.height - bracketLen);
     g.strokePath();
 
-    // Animated rotating holographic radar sweep arc (purely decorative)
-    this.radarAnimGraphics = this.add.graphics();
-    this.radarAnimGraphics.setDepth(2);
-
-    // Development-only restricted zone collision debugger (disabled in production)
-    if (VISUAL_CONFIG.restrictedZone.debugVisualization) {
-      this.debugZoneGraphics = this.add.graphics();
-      this.debugZoneGraphics.setDepth(80);
+    if (this.debugZoneGraphics) {
+      this.debugZoneGraphics.clear();
       this.debugZoneGraphics.lineStyle(2, 0xef4444, 0.85);
       this.debugZoneGraphics.strokeCircle(cx, cy, rZone);
     }
@@ -376,6 +543,13 @@ export class GameScene extends Phaser.Scene {
     this.timeSlowOverlay.setAlpha(0);
   }
 
+  resizeTimeSlowOverlay() {
+    if (!this.timeSlowOverlay) return;
+    const b = this.damageBounds;
+    this.timeSlowOverlay.setPosition(b.x + b.width / 2, b.y + b.height / 2);
+    this.timeSlowOverlay.setSize(b.width, b.height);
+  }
+
   handleFireVolley() {
     if (
       this.isGameOver ||
@@ -401,7 +575,6 @@ export class GameScene extends Phaser.Scene {
       this.turret.triggerMuzzleFlash(result.firedIndices);
       this.audioSystem.playFire(isDisrupted);
 
-      // Subtle directional muzzle sparks only on active barrels that fired
       const sparkColor = isDisrupted ? 0xc084fc : 0xfef08a;
       for (const idx of result.firedIndices) {
         const tip = barrelTips[idx];
@@ -582,7 +755,12 @@ export class GameScene extends Phaser.Scene {
           if (bomb.consume()) {
             this.statusEffects.blockBarrel(hitBarrelIndex, bomb.effectDurationMs);
             this.audioSystem.playBarrelJam();
-            this.effects.spawnBombExplosion(hitX, hitY, BOMB_CONFIGS[BOMB_TYPES.BARREL_JAM].colors.body, false);
+            this.effects.spawnBombExplosion(
+              hitX,
+              hitY,
+              BOMB_CONFIGS[BOMB_TYPES.BARREL_JAM].colors.body,
+              false
+            );
           }
           continue;
         }
@@ -614,11 +792,21 @@ export class GameScene extends Phaser.Scene {
       if (bomb.bombType === BOMB_TYPES.ROTATION_DISABLE) {
         this.statusEffects.disableRotation(bomb.effectDurationMs);
         this.audioSystem.playRotationDisable();
-        this.effects.spawnBombExplosion(hitX, hitY, BOMB_CONFIGS[BOMB_TYPES.ROTATION_DISABLE].colors.body, false);
+        this.effects.spawnBombExplosion(
+          hitX,
+          hitY,
+          BOMB_CONFIGS[BOMB_TYPES.ROTATION_DISABLE].colors.body,
+          false
+        );
       } else if (bomb.bombType === BOMB_TYPES.BULLET_DISRUPTION) {
         this.statusEffects.enableBulletDisruption(bomb.effectDurationMs);
         this.audioSystem.playBulletDisruption();
-        this.effects.spawnBombExplosion(hitX, hitY, BOMB_CONFIGS[BOMB_TYPES.BULLET_DISRUPTION].colors.body, false);
+        this.effects.spawnBombExplosion(
+          hitX,
+          hitY,
+          BOMB_CONFIGS[BOMB_TYPES.BULLET_DISRUPTION].colors.body,
+          false
+        );
       } else if (bomb.bombType === BOMB_TYPES.HEALTH_DAMAGE) {
         this.turret.triggerDamageFlash();
         this.healthSystem.applyDamage(bomb.damage);
@@ -643,6 +831,9 @@ export class GameScene extends Phaser.Scene {
     this.enemySpawner.setAttackEnabled(false);
     this.powerUpSpawner.setSpawningEnabled(false);
     this.bombSystem.setEnabled(false);
+    if (this.touchControls) {
+      this.touchControls.clearAllPointers();
+    }
 
     this.turret.setDestroyed(true);
     this.effects.spawnTurretDestruction(this.centerPos.x, this.centerPos.y);
@@ -683,6 +874,10 @@ export class GameScene extends Phaser.Scene {
     this.scoreSystem.reset();
     this.healthSystem.reset();
     this.inputSystem.reset();
+    if (this.touchControls) {
+      this.touchControls.clearAllPointers();
+      this.touchControls.setRotationLocked(false);
+    }
 
     this.bulletSystem.clearAll();
     this.bombSystem.clearAll();
@@ -696,6 +891,7 @@ export class GameScene extends Phaser.Scene {
 
     this.timeSlowOverlay.setAlpha(0);
     this.turret.reset();
+    this.turret.setCenterPosition(this.centerPos.x, this.centerPos.y);
 
     const startStage = this.difficultySystem.getCurrentStage();
     this.hud.updateHealth(this.healthSystem.getHealth(), this.healthSystem.getMaxHealth());
@@ -749,7 +945,6 @@ export class GameScene extends Phaser.Scene {
     const safeDeltaMs = Math.min(delta, 50);
     const deltaSec = safeDeltaMs / 1000;
 
-    // Keep space parallax & radar sweep alive even on Game Over screen.
     if (this.spaceBackground) {
       this.spaceBackground.update(safeDeltaMs);
     }
@@ -770,10 +965,18 @@ export class GameScene extends Phaser.Scene {
       this.audioSystem.playPowerExpire();
     }
 
+    // Update touch rotation-locked visual state.
+    if (this.touchControls) {
+      this.touchControls.setRotationLocked(this.statusEffects.isRotationDisabled());
+      // Touch Fire hold-to-repeat uses the existing BulletSystem effective cooldown!
+      if (this.touchControls.isFireHeld()) {
+        this.handleFireVolley();
+      }
+    }
+
     const enemySpeedMultiplier = this.powerUpSystem.getEnemySpeedMultiplier();
     const healthRatio = this.healthSystem.getRatio();
 
-    // Subtle icy tint fade during Time Slow.
     const targetFrostAlpha = this.powerUpSystem.isTimeSlowActive() ? 0.095 : 0;
     const currentAlpha = this.timeSlowOverlay.alpha;
     if (Math.abs(targetFrostAlpha - currentAlpha) > 0.002) {
@@ -784,7 +987,6 @@ export class GameScene extends Phaser.Scene {
       this.timeSlowOverlay.setAlpha(0);
     }
 
-    // Rotate turret & update recoil, core glow, damage visuals, status & power-up overlays
     const rotationDeltaDeg = this.inputSystem.consumeRotationDeltaDeg(deltaSec);
     this.turret.rotateByDegrees(rotationDeltaDeg);
     this.turret.update(
@@ -800,7 +1002,6 @@ export class GameScene extends Phaser.Scene {
     this.powerUpSpawner.update(safeDeltaMs, this.centerPos, this.restrictedRadius, this.effects);
     this.bombSystem.update(safeDeltaMs, enemySpeedMultiplier);
 
-    // Deterministic collision priority
     this.physics.overlap(
       this.bulletSystem.getGroup(),
       this.bombSystem.getGroup(),
@@ -825,13 +1026,21 @@ export class GameScene extends Phaser.Scene {
 
     this.checkBombTurretCollisions();
 
-    this.hud.animateHealth(safeDeltaMs);
     this.hud.setDoubleScoreActive(this.powerUpSystem.isDoubleScoreActive());
     this.hud.updateStatusEffects(this.statusEffects);
     this.powerUpHUD.update(this.powerUpSystem);
   }
 
   cleanup() {
+    if (this.resizeDebounceTimer) {
+      window.clearTimeout(this.resizeDebounceTimer);
+      this.resizeDebounceTimer = null;
+    }
+    if (this.handleScaleResize) {
+      this.scale.off(Phaser.Scale.Events.RESIZE, this.handleScaleResize);
+      this.handleScaleResize = null;
+    }
+
     this.events.off('enemyDestroyed', this.onEnemyDestroyedEvent, this);
     this.events.off('bombNeutralized', this.onBombNeutralizedEvent, this);
     this.clearFloatingScores();
@@ -839,6 +1048,14 @@ export class GameScene extends Phaser.Scene {
     if (this.inputSystem) {
       this.inputSystem.destroy();
       this.inputSystem = null;
+    }
+    if (this.touchControls) {
+      this.touchControls.destroy();
+      this.touchControls = null;
+    }
+    if (this.fullscreenManager) {
+      this.fullscreenManager.destroy();
+      this.fullscreenManager = null;
     }
     if (this.audioSystem) {
       this.audioSystem.destroy();

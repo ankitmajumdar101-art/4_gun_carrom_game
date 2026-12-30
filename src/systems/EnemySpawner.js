@@ -619,6 +619,12 @@ export class EnemySpawner {
     }
   }
 
+  updateBounds(viewportBounds, damageBounds, turretPos) {
+    this.viewportBounds = viewportBounds;
+    this.damageBounds = damageBounds;
+    this.turretPos = turretPos;
+  }
+
   setSpawningEnabled(enabled) {
     this.isSpawningEnabled = enabled;
   }

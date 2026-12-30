@@ -212,6 +212,10 @@ export class BulletSystem {
     this.volleyCounter = 0;
   }
 
+  updateBounds(damageBounds) {
+    this.damageBounds = damageBounds;
+  }
+
   /**
    * Returns the Phaser physics group for collision/overlap registration.
    * @returns {Phaser.Physics.Arcade.Group}

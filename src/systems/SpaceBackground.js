@@ -287,8 +287,8 @@ export class SpaceBackground {
   }
 
   buildLayer1DeepSpace() {
-    const base = this.scene.add.image(this.w / 2, this.h / 2, 'bg_space_base');
-    this.root.add(base);
+    this.baseImage = this.scene.add.image(this.w / 2, this.h / 2, 'bg_space_base');
+    this.root.add(this.baseImage);
 
     const galaxySpecs = [
       { x: 210, y: 150, scale: 0.72, alpha: 0.36, vx: 1.1, vy: 0.35 },
@@ -464,6 +464,34 @@ export class SpaceBackground {
         g.destroy();
       },
     });
+  }
+
+  /**
+   * Adapts the animated space background seamlessly to any resized logical world
+   * without stretching aspect ratios or duplicating layers.
+   * @param {number} worldWidth
+   * @param {number} worldHeight
+   */
+  resize(worldWidth, worldHeight) {
+    this.w = worldWidth;
+    this.h = worldHeight;
+
+    if (this.baseImage) {
+      this.baseImage.setPosition(worldWidth / 2, worldHeight / 2);
+      const texW = this.baseImage.width || 1280;
+      const texH = this.baseImage.height || 720;
+      const coverScale = Math.max(worldWidth / texW, worldHeight / texH) * 1.04;
+      this.baseImage.setScale(coverScale);
+    }
+
+    // Wrap any decorative objects outside the new viewport cleanly inside.
+    for (const g of this.galaxies) this.wrapPosition(g.img, 120);
+    for (const n of this.nebulae) this.wrapPosition(n.img, 240);
+    for (const s of this.distantStars) this.wrapPosition(s.img, 10);
+    for (const s of this.nearStars) this.wrapPosition(s.img, 16);
+    for (const d of this.dust) this.wrapPosition(d.img, 20);
+    for (const p of this.planets) this.wrapPosition(p.img, 130);
+    for (const a of this.asteroids) this.wrapPosition(a.img, 40);
   }
 
   wrapPosition(img, pad = 60) {

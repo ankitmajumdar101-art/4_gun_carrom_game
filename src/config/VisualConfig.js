@@ -1,19 +1,16 @@
+import { detectQualityTier, QUALITY_PRESETS } from '../utils/DeviceDetector.js';
+
 /**
- * Internal visual quality and debug configuration for Phase 5.
- * Lower decorative densities here before ever compromising gameplay FPS.
+ * Internal visual quality and debug configuration.
+ * Automatically picks high / medium / low decorative preset based on device capability
+ * without altering gameplay speeds, hitboxes, scoring, or difficulty.
  */
 
+const activeTier = detectQualityTier();
+
 export const VISUAL_CONFIG = Object.freeze({
-  quality: {
-    particleDensity: 1.0, // Scales decorative debris, smoke, and spark counts.
-    enableGlow: true,
-    enableNebula: true,
-    enablePlanets: true,
-    enableAsteroids: true,
-    enableShootingStars: true,
-    enableExhaustTrails: true,
-    enableDebris: true,
-  },
+  qualityTier: activeTier,
+  quality: QUALITY_PRESETS[activeTier] ?? QUALITY_PRESETS.high,
 
   background: {
     distantStarCount: 150,
@@ -25,26 +22,10 @@ export const VISUAL_CONFIG = Object.freeze({
   },
 
   restrictedZone: {
-    /**
-     * Extra clearance (px) beyond (restrictedRadius + aircraftHitboxRadius)
-     * so visual wings and nose never clip into the restricted boundary.
-     */
     safetyMarginPx: 14,
-    /**
-     * Distance outside the safe boundary where predictive steering begins.
-     */
     avoidanceBufferPx: 68,
-    /**
-     * Max steering turn rate (rad/s) for smooth curved avoidance paths.
-     */
     avoidanceTurnRateRadPerSec: 4.6,
-    /**
-     * Return-to-path turn rate once safely past the restricted zone.
-     */
     resumeTurnRateRadPerSec: 2.2,
-    /**
-     * Development-only collision circle debug overlay (MUST stay false in production).
-     */
     debugVisualization: false,
   },
 

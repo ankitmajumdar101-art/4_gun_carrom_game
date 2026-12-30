@@ -29,6 +29,7 @@ export class InputSystem {
     this.isRotationDisabled = callbacks.isRotationDisabled ?? (() => false);
     this.isInputEnabled = callbacks.isInputEnabled ?? (() => true);
     this.shouldIgnorePointerDown = callbacks.shouldIgnorePointerDown ?? (() => false);
+    this.getTouchRotationDir = callbacks.getTouchRotationDir ?? (() => 0);
 
     this.cfg = GAME_CONFIG.turret;
     this.heldKeys = new Set();
@@ -124,7 +125,7 @@ export class InputSystem {
   onMouseDown(event) {
     if (event.button === 0 || event.button === 2) {
       const coords = this.clientToGameCoords(event);
-      if (this.shouldIgnorePointerDown(coords.x, coords.y)) {
+      if (this.shouldIgnorePointerDown(coords.x, coords.y, event)) {
         event.preventDefault();
         return;
       }
@@ -153,6 +154,14 @@ export class InputSystem {
   }
 
   /**
+   * Clears held keys and queued wheel rotation (used on blur / orientation change).
+   */
+  clearHeldInputs() {
+    this.heldKeys.clear();
+    this.pendingWheelDeg = 0;
+  }
+
+  /**
    * Resets transient wheel input buffers (e.g. on restart).
    */
   reset() {
@@ -160,7 +169,8 @@ export class InputSystem {
   }
 
   /**
-   * Computes turret rotation delta (degrees) for the current frame.
+   * Computes turret rotation delta (degrees) combining keyboard, touch buttons,
+   * and smoothed mouse wheel increments.
    * Strictly returns 0 and discards queued wheel inputs while disabled or Game Over.
    * @param {number} deltaSec Frame delta time in seconds.
    * @returns {number}
@@ -179,7 +189,9 @@ export class InputSystem {
       keyDir -= 1;
     }
 
-    const keyboardDelta = keyDir * this.cfg.keyboardRotationSpeedDegPerSec * deltaSec;
+    const touchDir = this.getTouchRotationDir();
+    const combinedDir = Math.max(-1, Math.min(1, keyDir + touchDir));
+    const keyboardDelta = combinedDir * this.cfg.keyboardRotationSpeedDegPerSec * deltaSec;
 
     let wheelDelta = 0;
     if (Math.abs(this.pendingWheelDeg) > 0.001) {

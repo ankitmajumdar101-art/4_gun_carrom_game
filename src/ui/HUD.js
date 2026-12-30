@@ -1,568 +1,353 @@
 import { DIFFICULTY_UI_CONFIG } from '../config/DifficultyConfig.js';
 import { GAME_CONFIG } from '../config/gameConfig.js';
 
+const ICON_SFX_ON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`;
+const ICON_SFX_OFF = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>`;
+const ICON_FULLSCREEN_ENTER = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>`;
+const ICON_FULLSCREEN_EXIT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"/></svg>`;
+const ICON_TOUCH = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="3"/><line x1="6" y1="12" x2="10" y2="12"/><line x1="8" y1="10" x2="8" y2="14"/><circle cx="16" cy="11" r="1" fill="currentColor"/><circle cx="18" cy="13" r="1" fill="currentColor"/></svg>`;
+
 /**
- * Compact, non-obstructing tactical HUD:
- * - Top-left: Player HP bar & numeric readout + active-only B1..B4 JAM chips.
- * - Top-center: Current Score, High Score, Survival Time (MM:SS), Difficulty Stage.
- * - Top-right: Mute/Unmute speaker button + active-only ROT LOCK / DISRUPT chips.
- * - Upper-center notification banner for stage transitions (auto-hides after ~2.2s).
- *
- * Texts are updated only when their displayed values actually change.
+ * Fully responsive DOM-based sci-fi HUD mounted inside #ui-overlay.
+ * Adapts cleanly across desktop, tablet, mobile portrait, and mobile landscape
+ * using CSS breakpoints and safe-area insets while keeping text crisp at native DPR.
  */
 export class HUD {
   /**
-   * @param {Phaser.Scene} scene
-   * @param {{ x: number, y: number, width: number, height: number }} damageBounds
-   * @param {{ onToggleMute?: () => void, initialMuted?: boolean }} [options]
+   * @param {HTMLElement} overlayRoot
+   * @param {{
+   *   initialMuted?: boolean,
+   *   initialTouchVisible?: boolean,
+   *   showTouchToggle?: boolean,
+   *   showFullscreenButton?: boolean,
+   *   onToggleMute?: () => void,
+   *   onToggleTouch?: () => void,
+   *   onToggleFullscreen?: () => void,
+   * }} [options]
    */
-  constructor(scene, damageBounds, options = {}) {
-    this.scene = scene;
-    this.damageBounds = damageBounds;
+  constructor(overlayRoot, options = {}) {
+    this.overlayRoot = overlayRoot;
     this.healthCfg = GAME_CONFIG.health;
     this.onToggleMute = options.onToggleMute ?? (() => {});
+    this.onToggleTouch = options.onToggleTouch ?? (() => {});
+    this.onToggleFullscreen = options.onToggleFullscreen ?? (() => {});
 
-    this.container = scene.add.container(0, 0);
-    this.container.setDepth(50);
-
-    // Cached values to avoid redundant redraws/setText calls each frame.
-    this.lastHealth = -1;
-    this.lastMaxHealth = -1;
-    this.displayedHealth = this.healthCfg.maxHealth;
-    this.targetHealth = this.healthCfg.maxHealth;
     this.lastScore = -1;
     this.lastHighScore = -1;
     this.lastTimeText = '';
     this.lastStageNumber = -1;
+    this.lastHealth = -1;
+    this.lastMaxHealth = -1;
+    this.lastDoubleScore = false;
     this.lastMuted = Boolean(options.initialMuted);
-    this.lastDoubleScoreActive = false;
+    this.lastFullscreen = false;
+    this.lastTouchVisible = Boolean(options.initialTouchVisible);
+    this.stageHideTimer = null;
 
-    this.stageTween = null;
+    this.root = document.createElement('div');
+    this.root.className = 'hud-root';
 
-    this.buildHealthPanel();
-    this.buildCenterStatsBar();
-    this.buildAudioButton(this.lastMuted);
-    this.buildStatusChips();
-    this.buildStageBanner();
+    // --- Left: HP panel + Barrel Jam status chips ---
+    const left = document.createElement('div');
+    left.className = 'hud-left';
 
-    this.updateHealth(this.healthCfg.maxHealth, this.healthCfg.maxHealth);
-    this.updateScore(0, 0);
-    this.updateTime('00:00');
-  }
+    const hpPanel = document.createElement('div');
+    hpPanel.className = 'hud-panel hp-panel';
+    const hpLabel = document.createElement('span');
+    hpLabel.className = 'hp-label';
+    hpLabel.textContent = 'HP';
+    const hpTrack = document.createElement('div');
+    hpTrack.className = 'hp-track';
+    this.hpFill = document.createElement('div');
+    this.hpFill.className = 'hp-fill';
+    hpTrack.appendChild(this.hpFill);
+    this.hpValueEl = document.createElement('span');
+    this.hpValueEl.className = 'hp-value';
+    this.hpValueEl.textContent = '100/100';
+    hpPanel.append(hpLabel, hpTrack, this.hpValueEl);
 
-  buildHealthPanel() {
-    this.barWidth = 148;
-    this.barHeight = 13;
-    this.panelX = this.damageBounds.x + 14;
-    this.panelY = this.damageBounds.y + 12;
-
-    const bg = this.scene.add.graphics();
-    bg.fillStyle(0x050b18, 0.78);
-    bg.fillRoundedRect(this.panelX - 8, this.panelY - 6, 250, 28, 6);
-    bg.lineStyle(1.2, 0x38bdf8, 0.45);
-    bg.strokeRoundedRect(this.panelX - 8, this.panelY - 6, 250, 28, 6);
-    this.container.add(bg);
-
-    const hpLabel = this.scene.add.text(this.panelX, this.panelY + 1, 'HP', {
-      fontFamily: 'system-ui, -apple-system, sans-serif',
-      fontSize: '11px',
-      fontStyle: 'bold',
-      color: '#94a3b8',
-    });
-    this.container.add(hpLabel);
-
-    this.barX = this.panelX + 23;
-    this.barY = this.panelY + 2;
-    this.barGraphics = this.scene.add.graphics();
-    this.container.add(this.barGraphics);
-
-    this.hpValueText = this.scene.add.text(
-      this.barX + this.barWidth + 8,
-      this.panelY + 1,
-      '100/100',
-      {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '11px',
-        fontStyle: 'bold',
-        color: '#e2e8f0',
-      }
-    );
-    this.container.add(this.hpValueText);
-  }
-
-  buildCenterStatsBar() {
-    const cx = this.damageBounds.x + this.damageBounds.width / 2;
-    const y = this.panelY + 8;
-    const barW = 472;
-    const barH = 28;
-
-    const bg = this.scene.add.graphics();
-    bg.fillStyle(0x050b18, 0.78);
-    bg.fillRoundedRect(cx - barW / 2, y - barH / 2, barW, barH, 6);
-    bg.lineStyle(1.2, 0x38bdf8, 0.45);
-    bg.strokeRoundedRect(cx - barW / 2, y - barH / 2, barW, barH, 6);
-
-    // Subtle vertical dividers
-    bg.lineStyle(1, 0x334155, 0.55);
-    bg.beginPath();
-    bg.moveTo(cx - 106, y - 8);
-    bg.lineTo(cx - 106, y + 8);
-    bg.moveTo(cx + 18, y - 8);
-    bg.lineTo(cx + 18, y + 8);
-    bg.moveTo(cx + 92, y - 8);
-    bg.lineTo(cx + 92, y + 8);
-    bg.strokePath();
-    this.container.add(bg);
-
-    const labelStyle = {
-      fontFamily: 'system-ui, -apple-system, sans-serif',
-      fontSize: '10px',
-      fontStyle: 'bold',
-      color: '#64748b',
-    };
-    const valStyle = {
-      fontFamily: 'system-ui, -apple-system, sans-serif',
-      fontSize: '12px',
-      fontStyle: 'bold',
-      color: '#f8fafc',
-    };
-
-    const scoreLbl = this.scene.add.text(cx - barW / 2 + 14, y, 'SCORE', labelStyle);
-    scoreLbl.setOrigin(0, 0.5);
-    this.scoreText = this.scene.add.text(cx - 116, y, '0', {
-      ...valStyle,
-      color: '#fbbf24',
-      fontSize: '13px',
-    });
-    this.scoreText.setOrigin(1, 0.5);
-
-    const bestLbl = this.scene.add.text(cx - 96, y, 'BEST', labelStyle);
-    bestLbl.setOrigin(0, 0.5);
-    this.highScoreText = this.scene.add.text(cx + 8, y, '0', {
-      ...valStyle,
-      color: '#cbd5e1',
-    });
-    this.highScoreText.setOrigin(1, 0.5);
-
-    this.timeText = this.scene.add.text(cx + 55, y, '00:00', {
-      ...valStyle,
-      color: '#e2e8f0',
-    });
-    this.timeText.setOrigin(0.5, 0.5);
-
-    this.stageText = this.scene.add.text(cx + 164, y, 'STAGE 1 · EASY', {
-      ...valStyle,
-      fontSize: '11px',
-      color: '#94a3b8',
-    });
-    this.stageText.setOrigin(0.5, 0.5);
-
-    this.scoreMultiplierBadge = this.scene.add.text(cx - barW / 2 - 10, y, '×2', {
-      fontFamily: 'system-ui, -apple-system, sans-serif',
-      fontSize: '12px',
-      fontStyle: 'bold',
-      color: '#0f172a',
-      backgroundColor: '#facc15',
-      padding: { x: 5, y: 2 },
-    });
-    this.scoreMultiplierBadge.setOrigin(1, 0.5);
-    this.scoreMultiplierBadge.setVisible(false);
-
-    this.container.add([
-      scoreLbl,
-      this.scoreText,
-      bestLbl,
-      this.highScoreText,
-      this.timeText,
-      this.stageText,
-      this.scoreMultiplierBadge,
-    ]);
-  }
-
-  buildAudioButton(initialMuted) {
-    const btnW = 78;
-    const btnH = 28;
-    const btnX = this.damageBounds.x + this.damageBounds.width - 14 - btnW / 2;
-    const btnY = this.panelY + 8;
-
-    this.audioButtonBounds = {
-      x: btnX - btnW / 2,
-      y: btnY - btnH / 2,
-      width: btnW,
-      height: btnH,
-    };
-
-    this.audioBtnBg = this.scene.add.graphics();
-    this.audioIcon = this.scene.add.graphics();
-    this.audioLabel = this.scene.add.text(btnX + 12, btnY, initialMuted ? 'MUTE' : 'SFX', {
-      fontFamily: 'system-ui, -apple-system, sans-serif',
-      fontSize: '11px',
-      fontStyle: 'bold',
-      color: initialMuted ? '#fca5a5' : '#e2e8f0',
-    });
-    this.audioLabel.setOrigin(0.5, 0.5);
-
-    this.drawAudioButton(initialMuted, false);
-
-    this.audioHitZone = this.scene.add.zone(btnX, btnY, btnW, btnH);
-    this.audioHitZone.setInteractive({ useHandCursor: true });
-
-    this.audioHitZone.on('pointerover', () => {
-      this.drawAudioButton(this.lastMuted, true);
-    });
-    this.audioHitZone.on('pointerout', () => {
-      this.drawAudioButton(this.lastMuted, false);
-    });
-    this.audioHitZone.on('pointerdown', (pointer, _lx, _ly, event) => {
-      if (event && typeof event.stopPropagation === 'function') {
-        event.stopPropagation();
-      }
-      if (pointer && pointer.button === 0) {
-        this.onToggleMute();
-      }
-    });
-
-    this.container.add([this.audioBtnBg, this.audioIcon, this.audioLabel, this.audioHitZone]);
-  }
-
-  drawAudioButton(muted, hovered) {
-    const { x, y, width, height } = this.audioButtonBounds;
-    const cx = x + width / 2;
-    const cy = y + height / 2;
-
-    this.audioBtnBg.clear();
-    this.audioBtnBg.fillStyle(hovered ? 0x1e293b : 0x070c14, 0.88);
-    this.audioBtnBg.fillRoundedRect(x, y, width, height, 6);
-    this.audioBtnBg.lineStyle(1, muted ? 0xef4444 : hovered ? 0x7dd3fc : 0x475569, 0.85);
-    this.audioBtnBg.strokeRoundedRect(x, y, width, height, 6);
-
-    // Crisp procedural speaker icon
-    const ix = cx - 22;
-    const iy = cy;
-    const iconColor = muted ? 0xf87171 : 0x38bdf8;
-
-    this.audioIcon.clear();
-    this.audioIcon.fillStyle(iconColor, 1);
-    this.audioIcon.beginPath();
-    this.audioIcon.moveTo(ix - 6, iy - 3);
-    this.audioIcon.lineTo(ix - 2, iy - 3);
-    this.audioIcon.lineTo(ix + 3, iy - 7);
-    this.audioIcon.lineTo(ix + 3, iy + 7);
-    this.audioIcon.lineTo(ix - 2, iy + 3);
-    this.audioIcon.lineTo(ix - 6, iy + 3);
-    this.audioIcon.closePath();
-    this.audioIcon.fillPath();
-
-    if (muted) {
-      this.audioIcon.lineStyle(2, 0xf87171, 1);
-      this.audioIcon.beginPath();
-      this.audioIcon.moveTo(ix + 6, iy - 4);
-      this.audioIcon.lineTo(ix + 12, iy + 4);
-      this.audioIcon.moveTo(ix + 12, iy - 4);
-      this.audioIcon.lineTo(ix + 6, iy + 4);
-      this.audioIcon.strokePath();
-    } else {
-      this.audioIcon.lineStyle(1.7, iconColor, 0.95);
-      this.audioIcon.beginPath();
-      this.audioIcon.arc(ix + 3, iy, 5, -0.7, 0.7);
-      this.audioIcon.strokePath();
-      this.audioIcon.beginPath();
-      this.audioIcon.arc(ix + 3, iy, 8.5, -0.65, 0.65);
-      this.audioIcon.strokePath();
-    }
-
-    this.audioLabel.setText(muted ? 'MUTE' : 'SFX');
-    this.audioLabel.setColor(muted ? '#fca5a5' : '#e2e8f0');
-  }
-
-  buildStatusChips() {
-    const rightAnchor = this.damageBounds.x + this.damageBounds.width - 14;
-    const chipStyle = {
-      fontFamily: 'system-ui, -apple-system, sans-serif',
-      fontSize: '12px',
-      fontStyle: 'bold',
-      padding: { x: 8, y: 4 },
-    };
-
-    this.rotationChip = this.scene.add.text(rightAnchor, this.panelY + 30, '', {
-      ...chipStyle,
-      color: '#e0f2fe',
-      backgroundColor: '#0369a1',
-    });
-    this.rotationChip.setOrigin(1, 0);
-    this.rotationChip.setVisible(false);
-    this.container.add(this.rotationChip);
-
-    this.disruptionChip = this.scene.add.text(rightAnchor, this.panelY + 58, '', {
-      ...chipStyle,
-      color: '#f3e8ff',
-      backgroundColor: '#6b21a8',
-    });
-    this.disruptionChip.setOrigin(1, 0);
-    this.disruptionChip.setVisible(false);
-    this.container.add(this.disruptionChip);
-
-    this.barrelChips = [];
+    this.barrelStatusRow = document.createElement('div');
+    this.barrelStatusRow.className = 'status-row';
+    this.barrelChipEls = [];
     for (let i = 0; i < GAME_CONFIG.turret.barrelCount; i += 1) {
-      const chip = this.scene.add.text(this.panelX - 8 + i * 84, this.panelY + 30, '', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '11px',
-        fontStyle: 'bold',
-        color: '#fef2f2',
-        backgroundColor: '#991b1b',
-        padding: { x: 6, y: 3 },
-      });
-      chip.setVisible(false);
-      this.container.add(chip);
-      this.barrelChips.push(chip);
+      const chip = document.createElement('span');
+      chip.className = 'status-chip jam';
+      chip.style.display = 'none';
+      this.barrelStatusRow.appendChild(chip);
+      this.barrelChipEls.push(chip);
     }
-  }
+    left.append(hpPanel, this.barrelStatusRow);
 
-  buildStageBanner() {
-    const cx = this.damageBounds.x + this.damageBounds.width / 2;
-    const by = this.damageBounds.y + 82;
+    // --- Center: Score | Best | Timer | Stage ---
+    const center = document.createElement('div');
+    center.className = 'hud-center';
 
-    this.stageBannerContainer = this.scene.add.container(cx, by);
-    this.stageBannerContainer.setDepth(60);
-    this.stageBannerContainer.setAlpha(0);
-    this.stageBannerContainer.setVisible(false);
+    const statsBar = document.createElement('div');
+    statsBar.className = 'hud-panel stats-bar';
 
-    this.stageBannerBg = this.scene.add.graphics();
-    this.stageBannerText = this.scene.add.text(0, 0, '', {
-      fontFamily: 'system-ui, -apple-system, sans-serif',
-      fontSize: '15px',
-      fontStyle: 'bold',
-      color: '#f8fafc',
-      letterSpacing: 1.5,
+    this.multBadge = document.createElement('span');
+    this.multBadge.className = 'multiplier-badge';
+    this.multBadge.textContent = '×2';
+
+    const scoreItem = document.createElement('span');
+    scoreItem.className = 'stat-item';
+    scoreItem.innerHTML = '<span class="stat-label">SCORE</span>';
+    this.scoreEl = document.createElement('span');
+    this.scoreEl.className = 'stat-value score-val';
+    this.scoreEl.textContent = '0';
+    scoreItem.appendChild(this.scoreEl);
+
+    const div1 = document.createElement('span');
+    div1.className = 'stat-divider';
+
+    const bestItem = document.createElement('span');
+    bestItem.className = 'stat-item';
+    bestItem.innerHTML = '<span class="stat-label">BEST</span>';
+    this.bestEl = document.createElement('span');
+    this.bestEl.className = 'stat-value';
+    this.bestEl.textContent = '0';
+    bestItem.appendChild(this.bestEl);
+
+    const div2 = document.createElement('span');
+    div2.className = 'stat-divider';
+
+    this.timeEl = document.createElement('span');
+    this.timeEl.className = 'stat-value';
+    this.timeEl.textContent = '00:00';
+
+    const div3 = document.createElement('span');
+    div3.className = 'stat-divider';
+
+    this.stageEl = document.createElement('span');
+    this.stageEl.className = 'stage-pill';
+    this.stageEl.textContent = 'STAGE 1 · EASY';
+
+    statsBar.append(this.multBadge, scoreItem, div1, bestItem, div2, this.timeEl, div3, this.stageEl);
+    center.appendChild(statsBar);
+
+    // --- Right: Action buttons + ROT LOCK / DISRUPT chips ---
+    const right = document.createElement('div');
+    right.className = 'hud-right';
+
+    const actions = document.createElement('div');
+    actions.className = 'hud-actions';
+
+    // Touch controls toggle (shown for hybrid / touch-capable users)
+    this.touchBtn = document.createElement('button');
+    this.touchBtn.type = 'button';
+    this.touchBtn.className = 'hud-btn';
+    this.touchBtn.setAttribute('aria-label', 'Toggle touch controls');
+    this.touchBtn.innerHTML = `${ICON_TOUCH}<span class="btn-text">PAD</span>`;
+    this.touchBtn.style.display = options.showTouchToggle ? 'inline-flex' : 'none';
+    this.touchBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.onToggleTouch();
     });
-    this.stageBannerText.setOrigin(0.5, 0.5);
 
-    this.stageBannerContainer.add([this.stageBannerBg, this.stageBannerText]);
-  }
+    // Audio mute/unmute button
+    this.audioBtn = document.createElement('button');
+    this.audioBtn.type = 'button';
+    this.audioBtn.className = 'hud-btn';
+    this.audioBtn.setAttribute('aria-label', 'Toggle sound effects');
+    this.audioBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.onToggleMute();
+    });
 
-  /**
-   * Returns true if logical canvas coordinates fall inside the mute/unmute button.
-   * @param {number} gameX
-   * @param {number} gameY
-   * @returns {boolean}
-   */
-  isPointOverAudioButton(gameX, gameY) {
-    const b = this.audioButtonBounds;
-    return (
-      gameX >= b.x - 2 &&
-      gameX <= b.x + b.width + 2 &&
-      gameY >= b.y - 2 &&
-      gameY <= b.y + b.height + 2
-    );
+    // Fullscreen toggle button (hidden if unsupported)
+    this.fullscreenBtn = document.createElement('button');
+    this.fullscreenBtn.type = 'button';
+    this.fullscreenBtn.className = 'hud-btn';
+    this.fullscreenBtn.setAttribute('aria-label', 'Toggle fullscreen');
+    this.fullscreenBtn.style.display = options.showFullscreenButton ? 'inline-flex' : 'none';
+    this.fullscreenBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.onToggleFullscreen();
+    });
+
+    actions.append(this.touchBtn, this.audioBtn, this.fullscreenBtn);
+
+    this.debuffRightRow = document.createElement('div');
+    this.debuffRightRow.className = 'status-row';
+    this.debuffRightRow.style.justifyContent = 'flex-end';
+
+    this.rotChipEl = document.createElement('span');
+    this.rotChipEl.className = 'status-chip rot';
+    this.rotChipEl.style.display = 'none';
+
+    this.disruptChipEl = document.createElement('span');
+    this.disruptChipEl.className = 'status-chip disrupt';
+    this.disruptChipEl.style.display = 'none';
+
+    this.debuffRightRow.append(this.rotChipEl, this.disruptChipEl);
+    right.append(actions, this.debuffRightRow);
+
+    this.root.append(left, center, right);
+
+    // Stage transition notification banner
+    this.stageBanner = document.createElement('div');
+    this.stageBanner.className = 'banner-slot stage-banner';
+
+    this.overlayRoot.append(this.root, this.stageBanner);
+
+    this.setMutedState(this.lastMuted);
+    this.setTouchToggleState(this.lastTouchVisible);
+    this.setFullscreenState(false);
+    this.updateHealth(this.healthCfg.maxHealth, this.healthCfg.maxHealth);
   }
 
   setMutedState(muted) {
     this.lastMuted = Boolean(muted);
-    this.drawAudioButton(this.lastMuted, false);
+    this.audioBtn.classList.toggle('muted', this.lastMuted);
+    this.audioBtn.innerHTML = `${this.lastMuted ? ICON_SFX_OFF : ICON_SFX_ON}<span class="btn-text">${this.lastMuted ? 'MUTE' : 'SFX'}</span>`;
+  }
+
+  setTouchToggleState(visible) {
+    this.lastTouchVisible = Boolean(visible);
+    this.touchBtn.classList.toggle('active', this.lastTouchVisible);
+  }
+
+  setFullscreenState(isFullscreen) {
+    this.lastFullscreen = Boolean(isFullscreen);
+    this.fullscreenBtn.innerHTML = this.lastFullscreen
+      ? ICON_FULLSCREEN_EXIT
+      : ICON_FULLSCREEN_ENTER;
+    this.fullscreenBtn.title = this.lastFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen';
   }
 
   updateHealth(current, max) {
     const safeCurrent = Math.max(0, Math.round(current));
     const safeMax = Math.max(1, Math.round(max));
-    this.targetHealth = safeCurrent;
     if (safeCurrent === this.lastHealth && safeMax === this.lastMaxHealth) {
       return;
     }
-
     this.lastHealth = safeCurrent;
     this.lastMaxHealth = safeMax;
-    this.displayedHealth = safeCurrent;
-    this.renderHealthBar(safeCurrent, safeMax);
-  }
 
-  /**
-   * Smoothly animates the visual HP fill bar toward targetHealth.
-   * @param {number} deltaMs
-   */
-  animateHealth(deltaMs) {
-    const diff = this.targetHealth - this.displayedHealth;
-    if (Math.abs(diff) > 0.15) {
-      this.displayedHealth += diff * Math.min(1, (deltaMs / 1000) * 10);
-      this.renderHealthBar(this.displayedHealth, this.lastMaxHealth || this.healthCfg.maxHealth);
-    }
-  }
-
-  renderHealthBar(displayVal, maxVal) {
-    const safeMax = Math.max(1, Math.round(maxVal));
-    const ratio = Math.max(0, Math.min(1, displayVal / safeMax));
-    let fillColor = this.healthCfg.colors.high;
+    const ratio = Math.max(0, Math.min(1, safeCurrent / safeMax));
+    let color = '#22c55e';
     if (ratio <= this.healthCfg.mediumThresholdRatio) {
-      fillColor = this.healthCfg.colors.critical;
+      color = '#ef4444';
     } else if (ratio <= this.healthCfg.highThresholdRatio) {
-      fillColor = this.healthCfg.colors.medium;
+      color = '#f59e0b';
     }
 
-    this.barGraphics.clear();
-    this.barGraphics.fillStyle(this.healthCfg.colors.background, 1);
-    this.barGraphics.fillRoundedRect(this.barX, this.barY, this.barWidth, this.barHeight, 4);
-
-    if (ratio > 0) {
-      const fillW = Math.max(4, Math.round(this.barWidth * ratio));
-      this.barGraphics.fillStyle(fillColor, 1);
-      this.barGraphics.fillRoundedRect(this.barX, this.barY, fillW, this.barHeight, 4);
-    }
-
-    this.barGraphics.lineStyle(1, this.healthCfg.colors.border, 0.85);
-    this.barGraphics.strokeRoundedRect(this.barX, this.barY, this.barWidth, this.barHeight, 4);
-
-    this.hpValueText.setText(`${Math.max(0, Math.round(this.targetHealth))}/${safeMax}`);
+    this.hpFill.style.width = `${ratio * 100}%`;
+    this.hpFill.style.backgroundColor = color;
+    this.hpValueEl.textContent = `${safeCurrent}/${safeMax}`;
   }
 
   updateScore(score, highScore) {
     if (score !== this.lastScore) {
       const increased = this.lastScore >= 0 && score > this.lastScore;
       this.lastScore = score;
-      this.scoreText.setText(String(score));
+      this.scoreEl.textContent = String(score);
       if (increased) {
-        this.scene.tweens.killTweensOf(this.scoreText);
-        this.scoreText.setScale(1.22);
-        this.scene.tweens.add({
-          targets: this.scoreText,
-          scale: 1,
-          duration: 180,
-          ease: 'Back.easeOut',
-        });
+        this.scoreEl.classList.remove('pop');
+        // Force style reflow for crisp repeat bounce.
+        void this.scoreEl.offsetWidth;
+        this.scoreEl.classList.add('pop');
+        window.setTimeout(() => this.scoreEl.classList.remove('pop'), 150);
       }
     }
     if (highScore !== this.lastHighScore) {
       this.lastHighScore = highScore;
-      this.highScoreText.setText(String(highScore));
+      this.bestEl.textContent = String(highScore);
     }
   }
 
   setDoubleScoreActive(active) {
     const isActive = Boolean(active);
-    if (isActive === this.lastDoubleScoreActive) {
-      return;
-    }
-    this.lastDoubleScoreActive = isActive;
-    this.scoreMultiplierBadge.setVisible(isActive);
-    this.scoreText.setColor(isActive ? '#fde047' : '#fbbf24');
+    if (isActive === this.lastDoubleScore) return;
+    this.lastDoubleScore = isActive;
+    this.multBadge.classList.toggle('visible', isActive);
+    this.scoreEl.classList.toggle('double-active', isActive);
   }
 
   updateTime(formattedTime) {
     if (formattedTime !== this.lastTimeText) {
       this.lastTimeText = formattedTime;
-      this.timeText.setText(formattedTime);
+      this.timeEl.textContent = formattedTime;
     }
   }
 
   updateStage(stageConfig) {
-    if (!stageConfig || stageConfig.stage === this.lastStageNumber) {
-      return;
-    }
+    if (!stageConfig || stageConfig.stage === this.lastStageNumber) return;
     this.lastStageNumber = stageConfig.stage;
-    this.stageText.setText(`STAGE ${stageConfig.stage} · ${stageConfig.name}`);
-    this.stageText.setColor(stageConfig.accentColor);
+    this.stageEl.textContent = `STAGE ${stageConfig.stage} · ${stageConfig.name}`;
+    this.stageEl.style.color = stageConfig.accentColor;
   }
 
-  /**
-   * Shows a brief non-blocking stage notification banner without pausing gameplay.
-   * @param {{ notification: string, accentColor: string }} stageConfig
-   */
   showStageNotification(stageConfig) {
     if (!stageConfig) return;
-
-    if (this.stageTween) {
-      this.stageTween.stop();
-      this.stageTween = null;
+    if (this.stageHideTimer) {
+      window.clearTimeout(this.stageHideTimer);
+      this.stageHideTimer = null;
     }
+    this.stageBanner.textContent = stageConfig.notification;
+    this.stageBanner.style.setProperty('--accent', stageConfig.accentColor);
+    this.stageBanner.classList.add('visible');
 
-    this.stageBannerText.setText(stageConfig.notification);
-    this.stageBannerText.setColor(stageConfig.accentColor);
-
-    const padX = 24;
-    const bannerW = Math.max(240, this.stageBannerText.width + padX * 2);
-    const bannerH = 34;
-    const accentInt = Phaser.Display.Color.HexStringToColor(stageConfig.accentColor).color;
-
-    this.stageBannerBg.clear();
-    this.stageBannerBg.fillStyle(0x070c14, 0.9);
-    this.stageBannerBg.fillRoundedRect(-bannerW / 2, -bannerH / 2, bannerW, bannerH, 8);
-    this.stageBannerBg.lineStyle(1.8, accentInt, 0.95);
-    this.stageBannerBg.strokeRoundedRect(-bannerW / 2, -bannerH / 2, bannerW, bannerH, 8);
-
-    this.stageBannerContainer.setVisible(true);
-    this.stageBannerContainer.setAlpha(0);
-
-    const fadeMs = DIFFICULTY_UI_CONFIG.notificationFadeMs;
-    const holdMs = Math.max(400, DIFFICULTY_UI_CONFIG.notificationDurationMs - fadeMs * 2);
-
-    this.stageTween = this.scene.tweens.chain({
-      targets: this.stageBannerContainer,
-      tweens: [
-        { alpha: 1, duration: fadeMs, ease: 'Cubic.easeOut' },
-        { alpha: 1, duration: holdMs },
-        { alpha: 0, duration: fadeMs, ease: 'Cubic.easeIn' },
-      ],
-      onComplete: () => {
-        this.stageBannerContainer.setVisible(false);
-        this.stageTween = null;
-      },
-    });
+    this.stageHideTimer = window.setTimeout(() => {
+      this.stageBanner.classList.remove('visible');
+      this.stageHideTimer = null;
+    }, DIFFICULTY_UI_CONFIG.notificationDurationMs);
   }
 
   hideStageNotification() {
-    if (this.stageTween) {
-      this.stageTween.stop();
-      this.stageTween = null;
+    if (this.stageHideTimer) {
+      window.clearTimeout(this.stageHideTimer);
+      this.stageHideTimer = null;
     }
-    this.stageBannerContainer.setVisible(false);
-    this.stageBannerContainer.setAlpha(0);
+    this.stageBanner.classList.remove('visible');
   }
 
-  /**
-   * Updates active-only status indicator chips.
-   * @param {import('../systems/StatusEffectSystem.js').StatusEffectSystem} statusEffects
-   */
   updateStatusEffects(statusEffects) {
-    if (!statusEffects) {
-      return;
-    }
+    if (!statusEffects) return;
 
-    let activeBarrelSlot = 0;
-    for (let i = 0; i < this.barrelChips.length; i += 1) {
-      const chip = this.barrelChips[i];
+    for (let i = 0; i < this.barrelChipEls.length; i += 1) {
+      const chip = this.barrelChipEls[i];
       const remMs = statusEffects.getBarrelRemainingMs(i);
       if (remMs > 0) {
-        chip.setText(`B${i + 1} JAM ${(remMs / 1000).toFixed(1)}s`);
-        chip.setPosition(this.panelX - 8 + activeBarrelSlot * 84, this.panelY + 30);
-        chip.setVisible(true);
-        activeBarrelSlot += 1;
+        chip.textContent = `B${i + 1} JAM ${(remMs / 1000).toFixed(1)}s`;
+        chip.style.display = 'inline-block';
       } else {
-        chip.setVisible(false);
+        chip.style.display = 'none';
       }
     }
 
-    let rightRowY = this.panelY + 30;
     const rotRemMs = statusEffects.getRotationRemainingMs();
     if (rotRemMs > 0) {
-      this.rotationChip.setText(`ROT LOCK ${(rotRemMs / 1000).toFixed(1)}s`);
-      this.rotationChip.setY(rightRowY);
-      this.rotationChip.setVisible(true);
-      rightRowY += 28;
+      this.rotChipEl.textContent = `ROT LOCK ${(rotRemMs / 1000).toFixed(1)}s`;
+      this.rotChipEl.style.display = 'inline-block';
     } else {
-      this.rotationChip.setVisible(false);
+      this.rotChipEl.style.display = 'none';
     }
 
     const disRemMs = statusEffects.getBulletDisruptionRemainingMs();
     if (disRemMs > 0) {
-      this.disruptionChip.setText(`DISRUPT ${(disRemMs / 1000).toFixed(1)}s`);
-      this.disruptionChip.setY(rightRowY);
-      this.disruptionChip.setVisible(true);
+      this.disruptChipEl.textContent = `DISRUPT ${(disRemMs / 1000).toFixed(1)}s`;
+      this.disruptChipEl.style.display = 'inline-block';
     } else {
-      this.disruptionChip.setVisible(false);
+      this.disruptChipEl.style.display = 'none';
     }
+  }
+
+  /**
+   * Checks whether a pointer click landed on an interactive HUD button.
+   * (Handled natively by stopPropagation too, kept as an extra safeguard.)
+   */
+  isEventFromHudControl(event) {
+    if (!event || !event.target) return false;
+    return Boolean(event.target.closest && event.target.closest('.hud-btn, .touch-btn, .gameover-overlay'));
   }
 
   destroy() {
     this.hideStageNotification();
-    this.stageBannerContainer.destroy(true);
-    this.container.destroy(true);
+    this.root.remove();
+    this.stageBanner.remove();
   }
 }

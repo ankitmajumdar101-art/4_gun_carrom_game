@@ -374,6 +374,20 @@ export class Turret {
   }
 
   /**
+   * Repositions the turret cleanly at the updated viewport center on resize
+   * while preserving its current rotation angle and active states.
+   * @param {number} x
+   * @param {number} y
+   */
+  setCenterPosition(x, y) {
+    this.fixedX = x;
+    this.fixedY = y;
+    this.basePlate.setPosition(x, y);
+    this.damageFlashGraphics.setPosition(x, y);
+    this.syncTransform();
+  }
+
+  /**
    * Updates recoil kickback, flashes, core glow, damage visuals, status & power-up overlays.
    * @param {number} deltaMs
    * @param {import('../systems/StatusEffectSystem.js').StatusEffectSystem} statusEffects

@@ -244,6 +244,10 @@ export class PowerUpSpawner {
     }
   }
 
+  updateBounds(viewportBounds) {
+    this.viewportBounds = viewportBounds;
+  }
+
   setSpawningEnabled(enabled) {
     this.isSpawningEnabled = enabled;
   }

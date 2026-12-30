@@ -264,6 +264,10 @@ export class BombSystem {
     }
   }
 
+  updateBounds(viewportBounds) {
+    this.viewportBounds = viewportBounds;
+  }
+
   /**
    * Enables or disables launching new bombs (used for Game Over).
    * @param {boolean} enabled
