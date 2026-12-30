@@ -4,11 +4,13 @@ A fully responsive, edge-to-edge browser-based top-down 2D science-fiction space
 
 ## Supported Devices & Browsers
 
-- **Desktop & Laptop:** `1366×768`, `1920×1080`, `2560×1440`, and any resizable window
-- **Tablets:** iPad / Android tablets (`768×1024`, `1024×768`, `820×1180`, `1180×820`)
-- **Smartphones:** Android / iPhone in both **portrait** (`320×568`–`430×932`) and **landscape** (`800×360`–`932×430`)
+- **Desktop & Laptop (Landscape):** `1366×768`, `1920×1080`, `2560×1440`, and any resizable window
+- **Smartphones (Portrait-first):** `320×568`, `360×640`, `360×800`, `390×844`, `412×915`, `430×932`
+- **Tablets (Portrait-first):** `600×960`, `768×1024`, `820×1180`, `1024×1366`
 - **Hybrid touchscreen laptops:** Simultaneous keyboard, mouse, and toggleable touch controls
 - **Browsers:** Chrome, Edge, Firefox, Safari, Android Chrome, iOS Safari (also safe inside iframes)
+
+> **Orientation behaviour:** Smartphones and tablets use a dedicated vertical 3-zone layout (Top HUD & active power-ups, Middle battlefield, Bottom thumb controls). Rotating a smartphone or tablet horizontally safely pauses gameplay (physics, timers, movement, attacks, and inputs) and displays a **ROTATE YOUR DEVICE** overlay; returning to portrait resumes instantly with zero lost progress. Desktops and laptops always remain in full-screen landscape mode.
 
 ## Installation & Running
 
@@ -106,6 +108,7 @@ All three buttons track independent `pointerId` sets so rotating and firing work
     │   ├── HUD.js
     │   ├── PowerUpHUD.js
     │   ├── TouchControls.js
+    │   ├── RotateDeviceOverlay.js
     │   └── GameOverUI.js
     └── utils/
         ├── MathUtils.js

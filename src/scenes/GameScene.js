@@ -21,8 +21,9 @@ import { StatusEffectSystem } from '../systems/StatusEffectSystem.js';
 import { GameOverUI } from '../ui/GameOverUI.js';
 import { HUD } from '../ui/HUD.js';
 import { PowerUpHUD } from '../ui/PowerUpHUD.js';
+import { RotateDeviceOverlay } from '../ui/RotateDeviceOverlay.js';
 import { TouchControls } from '../ui/TouchControls.js';
-import { hasTouchCapability } from '../utils/DeviceDetector.js';
+import { hasTouchCapability, shouldPreferPortraitOrientation } from '../utils/DeviceDetector.js';
 import { EffectsManager } from '../utils/EffectsManager.js';
 import { FullscreenManager } from '../utils/FullscreenManager.js';
 import { isPointInsideBounds, randomInt } from '../utils/MathUtils.js';
@@ -52,6 +53,7 @@ export class GameScene extends Phaser.Scene {
     this.restrictedRadius = getRestrictedZoneRadius();
 
     this.isGameOver = false;
+    this.isOrientationPaused = false;
 
     this.spaceBackground = null;
     this.battlefieldGraphics = null;
@@ -73,6 +75,7 @@ export class GameScene extends Phaser.Scene {
     this.hud = null;
     this.powerUpHUD = null;
     this.touchControls = null;
+    this.rotateOverlay = null;
     this.gameOverUI = null;
     this.fullscreenManager = null;
     this.timeSlowOverlay = null;
@@ -152,6 +155,7 @@ export class GameScene extends Phaser.Scene {
     });
     this.powerUpHUD = new PowerUpHUD(overlayRoot);
     this.gameOverUI = new GameOverUI(overlayRoot, () => this.restartGame());
+    this.rotateOverlay = new RotateDeviceOverlay(overlayRoot);
 
     this.scoreSystem = new ScoreSystem((score, highScore) => {
       if (this.hud) {
@@ -194,7 +198,7 @@ export class GameScene extends Phaser.Scene {
       onFireRequested: () => this.handleFireVolley(),
       isRotationDisabled: () =>
         Boolean(this.statusEffects && this.statusEffects.isRotationDisabled()),
-      isInputEnabled: () => !this.isGameOver,
+      isInputEnabled: () => !this.isGameOver && !this.isOrientationPaused,
       shouldIgnorePointerDown: (_gx, _gy, event) =>
         Boolean(this.hud && this.hud.isEventFromHudControl(event)),
       getTouchRotationDir: () =>
@@ -206,6 +210,9 @@ export class GameScene extends Phaser.Scene {
     // Responsive resize & orientation handling
     this.handleScaleResize = (gameSize) => this.scheduleResize(gameSize.width, gameSize.height);
     this.scale.on(Phaser.Scale.Events.RESIZE, this.handleScaleResize);
+
+    // Apply initial orientation gate for mobile/tablet devices only.
+    this.evaluateOrientationLock(this.scale.width, this.scale.height);
 
     const initialStage = this.difficultySystem.getCurrentStage();
     this.hud.updateHealth(this.healthSystem.getHealth(), this.healthSystem.getMaxHealth());
@@ -276,6 +283,7 @@ export class GameScene extends Phaser.Scene {
 
     this.drawBattlefield();
     this.resizeTimeSlowOverlay();
+    this.evaluateOrientationLock(cssWidth, cssHeight);
 
     // Shift active gameplay entities relative to the new center so gameplay stays continuous.
     if (Math.abs(shiftX) > 0.01 || Math.abs(shiftY) > 0.01) {
@@ -550,9 +558,41 @@ export class GameScene extends Phaser.Scene {
     this.timeSlowOverlay.setSize(b.width, b.height);
   }
 
+  /**
+   * Pauses gameplay on smartphones and tablets rotated horizontally, showing
+   * the rotate-device overlay. Never activates on desktop or laptop computers.
+   */
+  evaluateOrientationLock(cssWidth, cssHeight) {
+    if (!this.rotateOverlay) {
+      return;
+    }
+    const mustPause = shouldPreferPortraitOrientation() && cssWidth > cssHeight;
+    this.setOrientationPaused(mustPause);
+  }
+
+  setOrientationPaused(paused) {
+    const next = Boolean(paused);
+    if (next === this.isOrientationPaused) {
+      return;
+    }
+    this.isOrientationPaused = next;
+    this.rotateOverlay.setVisible(next);
+
+    if (next) {
+      if (this.inputSystem) this.inputSystem.clearHeldInputs();
+      if (this.touchControls) this.touchControls.clearAllPointers();
+      if (this.physics && this.physics.world) this.physics.world.pause();
+      if (this.tweens) this.tweens.pauseAll();
+    } else {
+      if (this.physics && this.physics.world) this.physics.world.resume();
+      if (this.tweens) this.tweens.resumeAll();
+    }
+  }
+
   handleFireVolley() {
     if (
       this.isGameOver ||
+      this.isOrientationPaused ||
       !this.turret ||
       !this.bulletSystem ||
       !this.statusEffects ||
@@ -950,7 +990,7 @@ export class GameScene extends Phaser.Scene {
     }
     this.updateRadarSweep(safeDeltaMs);
 
-    if (this.isGameOver) {
+    if (this.isGameOver || this.isOrientationPaused) {
       return;
     }
 
@@ -1053,6 +1093,17 @@ export class GameScene extends Phaser.Scene {
       this.touchControls.destroy();
       this.touchControls = null;
     }
+    if (this.rotateOverlay) {
+      this.rotateOverlay.destroy();
+      this.rotateOverlay = null;
+    }
+    if (this.physics && this.physics.world && this.isOrientationPaused) {
+      this.physics.world.resume();
+    }
+    if (this.tweens && this.isOrientationPaused) {
+      this.tweens.resumeAll();
+    }
+    this.isOrientationPaused = false;
     if (this.fullscreenManager) {
       this.fullscreenManager.destroy();
       this.fullscreenManager = null;

@@ -28,6 +28,14 @@ export function isPrimarilyTouchDevice() {
 }
 
 /**
+ * Returns true if the device should enforce portrait-first gameplay
+ * (smartphones and tablets, NEVER normal desktop or laptop computers).
+ */
+export function shouldPreferPortraitOrientation() {
+  return isPrimarilyTouchDevice();
+}
+
+/**
  * Selects an adaptive visual quality tier ('high' | 'medium' | 'low')
  * purely for decorative density — never affects gameplay speed or hitboxes.
  * @returns {'high' | 'medium' | 'low'}
